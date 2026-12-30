@@ -1,24 +1,37 @@
 <!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Flight Deck</title>
-<style>body{background:#0A0C10;color:#E6EDF3;font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;margin:0}header{height:64px;display:flex;gap:12px;align-items:center;padding:0 16px;border-bottom:1px solid #1E2530;flex-wrap:wrap}.pill{padding:4px 10px;border-radius:999px;background:#F59E0B;color:#000;font-weight:700}main{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px}.card{background:#11151C;border:1px solid #1E2530;border-radius:10px;padding:12px;overflow:auto}table{border-collapse:collapse;font-size:12px}td,th{padding:3px 8px;text-align:left}@media(max-width:700px){main{grid-template-columns:1fr}}button{background:#1E2530;color:#fff;border:0;padding:8px 12px;border-radius:8px}</style></head>
-<body><header><span class=pill id=state>WAITING</span><span id=run>run —</span><span id=elapsed>0s</span><span id=last>Last poll —</span><span id=ws>●</span><button id=lock>Unlock</button></header>
-<div class=card id=banner style="margin:12px">Phase — · GitHub —</div>
-<main><section class=card><h3>Timeline</h3><svg id=spark width="100%" height="60"></svg><pre id=log></pre></section>
-<section><div class=card><h3>Processes</h3><table id=proc></table></div><div class=card><h3>Hot files</h3><table id=files></table></div><div class=card><h3>Hook health</h3><pre id=hooks></pre></div></section></main>
+<style>body{background:#0A0C10;color:#E6EDF3;font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;margin:0;font-size:14px;line-height:1.45}header{min-height:64px;display:flex;gap:12px;align-items:center;padding:8px 16px;border-bottom:1px solid #1E2530;flex-wrap:wrap}.pill{padding:4px 12px;border-radius:999px;background:#F59E0B;color:#000;font-weight:700}main{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px}.card{background:#11151C;border:1px solid #1E2530;border-radius:10px;padding:14px;overflow:auto;margin:12px}main .card{margin:0}table{border-collapse:collapse;font-size:14px}td,th{padding:4px 8px;text-align:left;white-space:nowrap}h1{font-size:22px;margin:4px 0}h3{margin:4px 0 10px}.big{font-size:18px}.muted{color:#8B949E}#stale{display:none;background:#7F1D1D;color:#fff;padding:10px 16px;font-weight:700}@media(max-width:700px){main{grid-template-columns:1fr}}button{background:#1E2530;color:#fff;border:1px solid #30363D;padding:8px 14px;border-radius:8px;font:inherit;cursor:pointer}input{background:#0A0C10;color:#fff;border:1px solid #30363D;padding:8px;border-radius:8px;font:inherit}</style></head>
+<body><div id=stale>STALE — no tick for <span id=staleS></span>s. VM may be silent or recycled.</div>
+<header><span class=pill id=state>WAITING</span><span id=run>run —</span><span id=elapsed>elapsed —</span><span id=last>Last poll —</span><span id=ws title="WebSocket">● offline</span><button id=lock>Unlock</button></header>
+<section class=card><div class=muted>ANSWER FIRST</div><h1 id=hero>Waiting for first tick…</h1><div class=big id=sub>Pair this device or unlock to stream live telemetry.</div><div id=banner class=muted>Phase — · GitHub —</div>
+<div id=pairbox style="margin-top:10px"><input id=tok type=password placeholder="Viewer token" autocomplete=off> <button id=pairbtn>Pair device</button></div></section>
+<main><section class=card><h3>Event timeline (diffs)</h3><svg id=spark viewBox="0 0 480 90" width="100%" height="90" role=img aria-label="CPU sparkline"></svg><div class=muted id=sparklabel>CPU% sum, last 60 ticks</div><pre id=log></pre></section>
+<section><div class=card><h3>Processes</h3><table id=proc></table></div><div class=card style="margin-top:12px"><h3>Hot files</h3><table id=files></table></div><div class=card style="margin-top:12px"><h3>Hook health</h3><pre id=hooks>—</pre></div></section></main>
 <script>
-let t0=Date.now(),last=0,cpuHist=[];setInterval(()=>{elapsed.textContent=Math.floor((Date.now()-t0)/1000)+"s";last&&(document.getElementById('last').textContent="Last poll "+Math.floor((Date.now()-last)/1000)+"s ago")},1000);
-const colors={ACTIVE:'#10B981',WAITING:'#F59E0B',STALL_SUSPECTED:'#F97316',VM_SILENT_OR_RECYCLED:'#EF4444',DONE:'#3B82F6'};
-function render(s,tick){state.textContent=s;state.style.background=colors[s]||'#F59E0B';last=Date.now();
- run.textContent="run "+(tick.agent?.run_id||"—");banner.textContent="Phase "+(tick.agent?.phase||"—")+" · "+(tick.agent?.step||"")+" · GitHub "+(tick.github?.sha||"—");
- log.textContent=(new Date(last).toLocaleTimeString()+" "+s+"\n")+log.textContent.slice(0,4000);
- proc.innerHTML="<tr><th>PID<th>COMM<th>SCRIPT<th>CPU%<th>MEM%<th>ELAPSED"+(tick.processes||[]).map(p=>`<tr><td>${p.pid}<td>${p.comm}<td>${p.script||""}<td>${p.pcpu}<td>${p.pmem}<td>${p.etime}`).join("");
- files.innerHTML="<tr><th>REL_PATH<th>AGE_S<th>BYTES<th>GIT"+(tick.files||[]).map(f=>`<tr><td>${f.path}<td>${f.age_s}<td>${f.bytes}<td>${tick.git?.head||""}`).join("");
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let last=0,firstTs=0,cpuHist=[],prev=null,backoff=1000,curState="WAITING";
+const q=new URLSearchParams(location.search);if(q.get("pair")){localStorage.setItem("fd_token",q.get("pair"));history.replaceState(null,"",location.pathname)}
+setInterval(()=>{if(firstTs)$("elapsed").textContent="elapsed "+Math.floor((Date.now()-firstTs)/1000)+"s";if(last){const a=Math.floor((Date.now()-last)/1000);$("last").textContent="Last poll "+a+"s ago";$("stale").style.display=a>45?"block":"none";$("staleS").textContent=a;document.title="["+curState+" "+a+"s] Flight Deck"}},1000);
+const colors={ACTIVE:"#10B981",WAITING:"#F59E0B",STALL_SUSPECTED:"#F97316",VM_SILENT_OR_RECYCLED:"#EF4444",DONE:"#3B82F6"};
+function events(s,t){const ev=[];if(!prev||prev.state!==s)ev.push("state → "+s);const pf=new Set((prev?.tick.files||[]).map(f=>f.path));(t.files||[]).forEach(f=>{if(prev&&!pf.has(f.path))ev.push("hot file "+f.path)});if(prev&&prev.tick.agent?.step!==t.agent?.step&&t.agent?.step)ev.push("step → "+t.agent.step);if(prev&&prev.tick.git?.head!==t.git?.head&&t.git?.head)ev.push("git → "+t.git.head);return ev}
+function render(s,tick,ts){curState=s;const tms=ts|| (tick.ts?tick.ts*1000:Date.now());if(!firstTs)firstTs=tms;last=tms;
+ $("state").textContent=s;$("state").style.background=colors[s]||"#F59E0B";$("run").textContent="run "+(tick.agent?.run_id||"—");
+ const doing=tick.agent?.step||tick.agent?.phase||(s==="DONE"?"Run finished":s==="VM_SILENT_OR_RECYCLED"?"VM silent — watchdog fired":"Agent working");
+ $("hero").textContent=s+": "+doing;
+ $("sub").textContent=tick.agent?.waiting_on?("Waiting on: "+tick.agent.waiting_on):("Phase "+(tick.agent?.phase||"—")+" · "+(tick.processes?.length||0)+" processes · git "+(tick.git?.head||"—")+" dirty "+(tick.git?.dirty??"—"));
+ const gh=tick.github;$("banner").textContent="GitHub "+(gh?((gh.sha||"")+" "+(gh.msg||"")+" · Actions: "+(gh.actions||"—")):"—");
+ events(s,tick).forEach(e=>{$("log").textContent=new Date(tms).toLocaleTimeString()+" "+e+"\n"+$("log").textContent.slice(0,4000)});
+ $("proc").innerHTML="<tr><th>PID<th>COMM<th>SCRIPT<th>CPU%<th>MEM%<th>ELAPSED"+(tick.processes||[]).map(p=>`<tr><td>${esc(p.pid)}<td>${esc(p.comm)}<td>${esc(p.script||"")}<td>${esc(p.pcpu)}<td>${esc(p.pmem)}<td>${esc(p.etime)}`).join("");
+ $("files").innerHTML="<tr><th>REL_PATH<th>AGE_S<th>BYTES<th>GIT"+(tick.files||[]).map(f=>`<tr><td>${esc(f.path)}<td>${esc(f.age_s)}<td>${esc(f.bytes)}<td>${esc(tick.git?.head||"")}`).join("");
  cpuHist.push((tick.processes||[]).reduce((a,p)=>a+(+p.pcpu||0),0));cpuHist=cpuHist.slice(-60);
- spark.innerHTML='<polyline fill="none" stroke="#10B981" stroke-width="2" points="'+cpuHist.map((v,i)=>`${i*8},${55-Math.min(50,v)}`).join(' ')+'"/>';
- hooks.textContent=JSON.stringify(tick.hooks||{},null,1);}
-function connect(){const tok=localStorage.getItem('fd_token');if(!tok)return;const w=new WebSocket(location.origin.replace('http','ws')+'/ws');
- w.onopen=()=>{ws.style.color='#10B981';w.send(JSON.stringify({type:'auth',token:tok}))};
- w.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='history')m.ticks.forEach(t=>render(t.state,t.tick));if(m.type==='tick')render(m.state,m.tick)};
- w.onclose=e=>{ws.style.color='#EF4444';if(e.code===4001)localStorage.removeItem('fd_token')};}
-lock.onclick=()=>{if(localStorage.getItem('fd_token')){localStorage.removeItem('fd_token');lock.textContent='Unlock'}else{const t=prompt('Viewer token');if(t){localStorage.setItem('fd_token',t);lock.textContent='Lock';connect()}}};
-if(localStorage.getItem('fd_token')){lock.textContent='Lock';connect()}
+ const mx=Math.max(10,...cpuHist);$("spark").innerHTML=`<text x="4" y="14" fill="#8B949E" font-size="11">CPU% max ${mx.toFixed(0)}</text><polyline fill="none" stroke="#10B981" stroke-width="2" points="${cpuHist.map((v,i)=>`${(i*8)+4},${82-(v/mx)*62}`).join(" ")}"/>`;
+ $("hooks").textContent=Object.entries(tick.hooks||{}).map(([k,v])=>k+": "+(typeof v==="object"?JSON.stringify(v):v)).join("\n")||"—";
+ prev={state:s,tick}}
+function connect(){const tok=localStorage.getItem("fd_token");if(!tok)return;$("pairbox").style.display="none";$("lock").textContent="Lock";
+ const w=new WebSocket(location.origin.replace("http","ws")+"/ws");
+ w.onopen=()=>{backoff=1000;$("ws").textContent="● live";$("ws").style.color="#10B981";w.send(JSON.stringify({type:"auth",token:tok}))};
+ w.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==="history")m.ticks.forEach(t=>render(t.state,t.tick,t.ts));if(m.type==="tick")render(m.state,m.tick,m.ts)};
+ w.onclose=e=>{$("ws").textContent="● offline";$("ws").style.color="#EF4444";if(e.code===4001){localStorage.removeItem("fd_token");$("pairbox").style.display="block";$("lock").textContent="Unlock";return}setTimeout(connect,backoff);backoff=Math.min(30000,backoff*2)}}
+$("pairbtn").onclick=()=>{const t=$("tok").value.trim();if(t){localStorage.setItem("fd_token",t);connect()}};
+$("lock").onclick=()=>{if(localStorage.getItem("fd_token")){localStorage.removeItem("fd_token");location.reload()}else $("tok").focus()};
+connect();
 </script></body></html>
