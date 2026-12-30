@@ -50,10 +50,13 @@ function randomToken(bytes = 32): string {
   return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(bytes))))
     .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+const json = (body: unknown, status = 200, extra: Record<string,string> = {}) => new Response(JSON.stringify(body), {
   status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store",
-    "Strict-Transport-Security": HSTS, "X-Content-Type-Options": "nosniff" },
+    "Strict-Transport-Security": HSTS, "X-Content-Type-Options": "nosniff", ...extra },
 });
+const rate429 = (retryAfterS: number) => json(
+  { error: "rate limited", retry_after_s: retryAfterS }, 429,
+  { "Retry-After": String(retryAfterS) });
 
 interface ChannelStatus { configured: boolean; proven: boolean; ok: boolean | null;
   status: number | null; at: number | null; attempts: number; error?: string }
@@ -230,10 +233,15 @@ export class FlightRecorderDO extends DurableObject<Env> {
   private rateRecord(key: string) {
     this.ctx.storage.sql.exec("INSERT INTO rate(k,ts) VALUES(?,?)", key, Date.now());
   }
-  private rateLimited(key: string, limit: number, windowMs: number): boolean {
-    if (this.rateCount(key, windowMs) >= limit) return true;
-    this.rateRecord(key);
-    return false;
+  /** Returns 0 when allowed (and records), else Retry-After seconds. */
+  private rateLimited(key: string, limit: number, windowMs: number): number {
+    if (this.rateCount(key, windowMs) >= limit) {
+      const row = [...this.ctx.storage.sql.exec(
+        "SELECT MIN(ts) AS t FROM rate WHERE k=?", key)][0] as any;
+      const oldest = Number(row?.t || Date.now());
+      return Math.max(1, Math.ceil((oldest + windowMs - Date.now()) / 1000));
+    }
+    this.rateRecord(key); return 0;
   }
   private async deliverEmail(text: string): Promise<AlertResult> {
     if (this.env.SEND_EMAIL && this.env.ALERT_EMAIL_TO && this.env.ALERT_EMAIL_FROM) {
@@ -394,7 +402,8 @@ export class FlightRecorderDO extends DurableObject<Env> {
 
     if (u.pathname === "/ingest") {
       // Persistent rate row: in-memory counters reset on DO eviction.
-      if (this.rateLimited("ingest", 120, 60_000)) return json({ error: "rate" }, 429);
+      const ingestRetry = this.rateLimited("ingest", 120, 60_000);
+      if (ingestRetry) return rate429(ingestRetry);
       let raw: unknown;
       try { raw = await req.json(); } catch { return json({ error: "bad json" }, 400); }
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return json({ error: "bad body" }, 400);
@@ -445,8 +454,8 @@ export class FlightRecorderDO extends DurableObject<Env> {
     }
 
     if (u.pathname === "/pair-create") {
-      // Mint cap + invalidate prior: only one live code ever exists.
-      if (this.rateLimited("pair:mint", 5, 600_000)) return json({ error: "rate limited" }, 429);
+      // Owner bypass: edge already authenticated ADMIN_SLUG; minting must
+      // never lock the owner out. Invalidate prior: one live code ever.
       const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
       const code = [...crypto.getRandomValues(new Uint8Array(12))]
         .map((b) => alphabet[b % alphabet.length]).join("");
@@ -457,15 +466,20 @@ export class FlightRecorderDO extends DurableObject<Env> {
     }
 
     if (u.pathname === "/pair-exchange") {
-      const ip = req.headers.get("x-fd-ip") || "unknown";
-      if (this.rateLimited(`ex:${await sha256Hex(ip)}`, 10, 600_000) ||
-          this.rateLimited("ex:global", 30, 600_000)) {
-        return json({ error: "rate limited" }, 429);
-      }
       let b: any;
       try { b = await req.json(); } catch { return json({ error: "bad" }, 400); }
       const code = String(b?.code || "").trim().toUpperCase().replace(/[\s-]/g, "");
       const codeHash = await sha256Hex(code);
+      // Owner bypass: a live minted code exchanges even under attack-rate
+      // limits; only invalid guesses consume the budget.
+      const live = [...this.ctx.storage.sql.exec(
+        "SELECT exp FROM pairs WHERE code_hash=? AND exp>=?", codeHash, now)][0];
+      if (!live) {
+        const ip = req.headers.get("x-fd-ip") || "unknown";
+        const exRetry = this.rateLimited(`ex:${await sha256Hex(ip)}`, 10, 600_000) ||
+          this.rateLimited("ex:global", 30, 600_000);
+        if (exRetry) return rate429(exRetry);
+      }
       // Atomic consume: DELETE..RETURNING in one statement. SELECT-then-
       // DELETE let two concurrent exchanges both read the row and both
       // mint sessions from one single-use code.
@@ -514,10 +528,9 @@ export class FlightRecorderDO extends DurableObject<Env> {
       this.reapSockets();
       const sockets = this.ctx.getWebSockets();
       const unauth = sockets.filter((ws) => {
-        try { return !(ws.deserializeAttachment() as any)?.auth; } catch { return false; }
       }).length;
       if (sockets.length >= WS_TOTAL_CAP || unauth >= WS_UNAUTH_CAP) {
-        return json({ error: "too many sockets" }, 429);
+        return rate429(5);
       }
       const pair = new WebSocketPair();
       this.ctx.acceptWebSocket(pair[1]);
