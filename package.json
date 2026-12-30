@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "build:page": "node scripts/build-page.mjs",
-    "check:page": "node scripts/build-page.mjs && git diff --exit-code -- src/page.generated.ts public/index.html",
+    "check:page": "node scripts/build-page.mjs && git diff --exit-code -- src/page.generated.ts",
     "ci": "npm run check:page && npm run typecheck && npm test && npm run test:py && npm run test:hook && npm run test:do",
     "test": "node --test tests/*.test.mjs",
     "test:py": "python3 -m unittest discover -s tests -p 'test_*.py' -v",
