@@ -118,6 +118,10 @@ export class FlightRecorderDO extends DurableObject<Env> {
     this.metaSet("alert_outbox", JSON.stringify(items.slice(-20)));
   }
   private emailConfigured(): boolean {
+    // Email failed live: destination address not verified in Cloudflare
+    // Email Routing. Claim disabled until EMAIL_ALERT_ENABLED=1 is set
+    // after verification + a proven send; webhook is the alert channel.
+    if ((this.env as any).EMAIL_ALERT_ENABLED !== "1") return false;
     return Boolean((this.env.SEND_EMAIL && this.env.ALERT_EMAIL_TO && this.env.ALERT_EMAIL_FROM)
       || (this.env.OPTIONAL_ALERT_EMAIL && this.env.OPTIONAL_ALERT_FROM));
   }
