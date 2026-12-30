@@ -528,6 +528,7 @@ export class FlightRecorderDO extends DurableObject<Env> {
       this.reapSockets();
       const sockets = this.ctx.getWebSockets();
       const unauth = sockets.filter((ws) => {
+        try { return !(ws.deserializeAttachment() as any)?.auth; } catch { return true; }
       }).length;
       if (sockets.length >= WS_TOTAL_CAP || unauth >= WS_UNAUTH_CAP) {
         return rate429(5);
