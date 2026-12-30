@@ -62,7 +62,8 @@ class Procs(unittest.TestCase):
         rows = tf.procs(raw)
         self.assertEqual([r["comm"] for r in rows], ["chrome", "python3"])
         self.assertEqual(rows[0]["pcpu"], 8.0)
-        self.assertEqual(rows[0]["script"], "x2 procs")
+        self.assertEqual(rows[0]["script"], "chrome x2")
+        self.assertEqual(rows[1]["script"], "python3")
 
 
 
