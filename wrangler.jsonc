@@ -1,1 +1,1 @@
-{"name":"muse-flight-deck","main":"src/index.ts","compatibility_date":"2026-01-01","assets":{"directory":"./public","binding":"ASSETS"},"durable_objects":{"bindings":[{"name":"FLIGHT","class_name":"FlightRecorderDO"}]},"migrations":[{"tag":"v1","new_sqlite_classes":["FlightRecorderDO"]}]}
+{"compatibility_date":"2026-01-01","durable_objects":{"bindings":[{"class_name":"FlightRecorderDO","name":"FLIGHT"}]},"main":"src/index.ts","migrations":[{"new_sqlite_classes":["FlightRecorderDO"],"tag":"v1"}],"name":"muse-flight-deck","vars":{"BUILD_VERSION":"dev"}}
