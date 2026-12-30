@@ -8,22 +8,27 @@
 <section><div class=card><h3>Processes</h3><table id=proc></table></div><div class=card style="margin-top:12px"><h3>Hot files</h3><table id=files></table></div><div class=card style="margin-top:12px"><h3>Hook health</h3><pre id=hooks>—</pre></div></section></main>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let last=0,firstTs=0,cpuHist=[],prev=null,backoff=1000,curState="WAITING";
-const q=new URLSearchParams(location.search);if(q.get("pair")){localStorage.setItem("fd_token",q.get("pair"));history.replaceState(null,"",location.pathname)}
-setInterval(()=>{if(firstTs)$("elapsed").textContent="elapsed "+Math.floor((Date.now()-firstTs)/1000)+"s";if(last){const a=Math.floor((Date.now()-last)/1000);$("last").textContent="Last poll "+a+"s ago";$("stale").style.display=a>45?"block":"none";$("staleS").textContent=a;document.title="["+curState+" "+a+"s] Flight Deck"}},1000);
+let last=0,firstTs=0,runStart=0,cpuHist=[],diskHist=[],prev=null,backoff=1000,curState="WAITING";
+const q=new URLSearchParams(location.search);if(q.get("pair")){const code=q.get("pair");history.replaceState(null,"",location.pathname);fetch("/pair-exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})}).then(r=>r.ok?r.json():Promise.reject(r.status)).then(d=>{localStorage.setItem("fd_token",d.token);connect()}).catch(()=>{$("sub").textContent="Pair code invalid or expired. Ask Muse for a fresh link."})}
+setInterval(()=>{if(runStart)$("elapsed").textContent="elapsed "+Math.floor((Date.now()-runStart)/1000)+"s";else if(firstTs)$("elapsed").textContent="elapsed "+Math.floor((Date.now()-firstTs)/1000)+"s";if(last){const a=Math.floor((Date.now()-last)/1000);$("last").textContent="Last poll "+a+"s ago";$("stale").style.display=a>45?"block":"none";$("staleS").textContent=a;document.title="["+curState+" "+a+"s] Flight Deck"}},1000);
 const colors={ACTIVE:"#10B981",WAITING:"#F59E0B",STALL_SUSPECTED:"#F97316",VM_SILENT_OR_RECYCLED:"#EF4444",DONE:"#3B82F6"};
-function events(s,t){const ev=[];if(!prev||prev.state!==s)ev.push("state → "+s);const pf=new Set((prev?.tick.files||[]).map(f=>f.path));(t.files||[]).forEach(f=>{if(prev&&!pf.has(f.path))ev.push("hot file "+f.path)});if(prev&&prev.tick.agent?.step!==t.agent?.step&&t.agent?.step)ev.push("step → "+t.agent.step);if(prev&&prev.tick.git?.head!==t.git?.head&&t.git?.head)ev.push("git → "+t.git.head);return ev}
+function events(s,t){const ev=[];if(!prev||prev.state!==s)ev.push("state → "+s);const pf=new Set((prev?.tick.files||[]).map(f=>f.path));(t.files||[]).forEach(f=>{if(prev&&!pf.has(f.path))ev.push("hot file "+f.path)});if(prev&&prev.tick.agent?.step!==t.agent?.step&&t.agent?.step)ev.push("step → "+t.agent.step);if(prev&&prev.tick.git?.head!==t.git?.head&&t.git?.head)ev.push("git → "+t.git.head);
+ if(prev){const pp=new Set((prev.tick.processes||[]).map(p=>p.comm+"/"+(p.script||"")));(t.processes||[]).forEach(p=>{const k=p.comm+"/"+(p.script||"");if(!pp.has(k))ev.push("proc + "+k)});
+  const cp=new Set((t.processes||[]).map(p=>p.comm+"/"+(p.script||"")));(prev.tick.processes||[]).forEach(p=>{const k=p.comm+"/"+(p.script||"");if(!cp.has(k))ev.push("proc − "+k)});
+  Object.entries(t.hooks||{}).forEach(([k,v])=>{if(prev.tick.hooks?.[k]?.outcome!==v?.outcome)ev.push("hook "+k+" → "+v?.outcome)});
+  if(prev.tick.agent?.waiting_on!==t.agent?.waiting_on)ev.push("waiting_on → "+(t.agent?.waiting_on||"none"))}
+ return ev}
 function render(s,tick,ts){curState=s;const tms=ts|| (tick.ts?tick.ts*1000:Date.now());if(!firstTs)firstTs=tms;last=tms;
  $("state").textContent=s;$("state").style.background=colors[s]||"#F59E0B";$("run").textContent="run "+(tick.agent?.run_id||"—");
  const doing=tick.agent?.step||tick.agent?.phase||(s==="DONE"?"Run finished":s==="VM_SILENT_OR_RECYCLED"?"VM silent — watchdog fired":"Agent working");
  $("hero").textContent=s+": "+doing;
  $("sub").textContent=tick.agent?.waiting_on?("Waiting on: "+tick.agent.waiting_on):("Phase "+(tick.agent?.phase||"—")+" · "+(tick.processes?.length||0)+" processes · git "+(tick.git?.head||"—")+" dirty "+(tick.git?.dirty??"—"));
- const gh=tick.github;$("banner").textContent="GitHub "+(gh?((gh.sha||"")+" "+(gh.msg||"")+" · Actions: "+(gh.actions||"—")):"—");
- events(s,tick).forEach(e=>{$("log").textContent=new Date(tms).toLocaleTimeString()+" "+e+"\n"+$("log").textContent.slice(0,4000)});
+ if(tick.agent?.started_at)runStart=tick.agent.started_at*1000;const gh=Array.isArray(tick.github)?tick.github:(tick.github?[tick.github]:null);$("banner").textContent="GitHub "+(gh?gh.map(g=>g.repo.split("/")[1]+" "+(g.sha||"")+" "+(g.actions||"")).join(" · "):"—")+" | repos "+Object.entries(tick.repos||{}).map(([k,v])=>k+" "+(v.head||"no-git")+" dirty "+(v.dirty??"—")).join(" · ");
+ events(s,tick).forEach(e=>{$("log").textContent=new Date(tms).toLocaleTimeString()+" "+e+"\n"+$("log").textContent.split("\n").slice(0,100).join("\n")});
  $("proc").innerHTML="<tr><th>PID<th>COMM<th>SCRIPT<th>CPU%<th>MEM%<th>ELAPSED"+(tick.processes||[]).map(p=>`<tr><td>${esc(p.pid)}<td>${esc(p.comm)}<td>${esc(p.script||"")}<td>${esc(p.pcpu)}<td>${esc(p.pmem)}<td>${esc(p.etime)}`).join("");
  $("files").innerHTML="<tr><th>REL_PATH<th>AGE_S<th>BYTES<th>GIT"+(tick.files||[]).map(f=>`<tr><td>${esc(f.path)}<td>${esc(f.age_s)}<td>${esc(f.bytes)}<td>${esc(tick.git?.head||"")}`).join("");
- cpuHist.push((tick.processes||[]).reduce((a,p)=>a+(+p.pcpu||0),0));cpuHist=cpuHist.slice(-60);
- const mx=Math.max(10,...cpuHist);$("spark").innerHTML=`<text x="4" y="14" fill="#8B949E" font-size="11">CPU% max ${mx.toFixed(0)}</text><polyline fill="none" stroke="#10B981" stroke-width="2" points="${cpuHist.map((v,i)=>`${(i*8)+4},${82-(v/mx)*62}`).join(" ")}"/>`;
+ cpuHist.push((tick.processes||[]).reduce((a,p)=>a+(+p.pcpu||0),0));cpuHist=cpuHist.slice(-60);if(tick.disk?.used_pct!=null){diskHist.push(+tick.disk.used_pct);diskHist=diskHist.slice(-60)}
+ const mx=Math.max(10,...cpuHist);$("spark").innerHTML=`<text x="4" y="14" fill="#8B949E" font-size="11">CPU% max ${mx.toFixed(0)}</text><polyline fill="none" stroke="#10B981" stroke-width="2" points="${cpuHist.map((v,i)=>`${(i*8)+4},${82-(v/mx)*62}`).join(" ")}"/><polyline fill="none" stroke="#3B82F6" stroke-width="2" points="${diskHist.map((v,i)=>`${(i*8)+4},${82-(v/100)*62}`).join(" ")}"/><text x="300" y="14" fill="#3B82F6" font-size="11">disk% ${diskHist.length?diskHist[diskHist.length-1]:"—"}</text>`;
  $("hooks").textContent=Object.entries(tick.hooks||{}).map(([k,v])=>k+": "+(typeof v==="object"?JSON.stringify(v):v)).join("\n")||"—";
  prev={state:s,tick}}
 function connect(){const tok=localStorage.getItem("fd_token");if(!tok)return;$("pairbox").style.display="none";$("lock").textContent="Lock";
