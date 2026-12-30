@@ -64,7 +64,7 @@ td[tabindex]:focus-visible,.tap:focus-visible{outline:2px solid var(--blu);outli
 #lock.confirm{background:#7f1d1d;color:#fff;border-color:var(--red);font-weight:700}
 #history{display:none}#history.on{display:block}
 .hidebtn{display:none!important}
-@media(max-width:700px){main{grid-template-columns:1fr}.hero h1{font-size:24px}header{gap:6px 8px}.trust>span{margin-right:12px}
+@media(max-width:700px){main{grid-template-columns:minmax(0,1fr);padding:8px}.card{padding:10px}.hero{padding:10px 10px 2px}.hero h1{overflow-wrap:anywhere}header{padding:6px 10px}body{overflow-x:hidden}svg{max-width:100%}#files thead{display:none}#files,#files tbody,#files tr,#files td{display:block;width:100%}#files tr{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 8px}#files td{white-space:normal;overflow-wrap:anywhere;padding:3px 0}#files td::before{content:attr(data-label);color:var(--mut);font-size:11px;display:block}.hero h1{font-size:24px}header{gap:6px 8px}.trust>span{margin-right:12px}
 #proc thead{display:none}#proc,#proc tbody,#proc tr,#proc td{display:block;width:100%}
 #proc tr{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 8px;background:rgba(255,255,255,.02)}
 #proc td{display:flex;justify-content:space-between;gap:16px;padding:3px 0;white-space:normal;overflow-wrap:anywhere}
@@ -223,17 +223,18 @@ function renderGithub(gh){
   const rows=arr(gh);lastGithub=rows;
   const box=$("github");
   if(!rows.length){box.textContent="No GitHub data yet.";return}
-  if(box.dataset.built!=="1"){box.innerHTML="";box.dataset.built="1"}
+  if(box.dataset.built!=="1"){box.replaceChildren();box.dataset.built="1"}
   const seen=new Set();
   rows.forEach(g=>{
    g=obj(g);const key=String(g.repo||"?");seen.add(key);
    let row=box.querySelector('[data-repo="'+cssEsc(key)+'"]');
    if(!row){
     row=document.createElement("div");row.className="ghrow";row.dataset.repo=key;
-    row.innerHTML='<strong></strong> <a class="sha" target="_blank" rel="noopener noreferrer"></a>'
-     +' · <a class="act" target="_blank" rel="noopener noreferrer"></a>'
-     +' · <span class="age muted"></span> · <span class="msg muted tap" tabindex="0" role="button" aria-expanded="false" title="Tap or Enter to expand"></span>'
-     +' <span class="why stalebadge"></span>';
+    const mk=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt)e.textContent=txt;return e};
+    const shaA=mk('a','sha');shaA.target='_blank';shaA.rel='noopener noreferrer';
+    const actA=mk('a','act');actA.target='_blank';actA.rel='noopener noreferrer';
+    const msgS=mk('span','msg muted tap');msgS.tabIndex=0;msgS.setAttribute('role','button');msgS.setAttribute('aria-expanded','false');msgS.title='Tap or Enter to expand';
+    row.append(mk('strong'),document.createTextNode(' '),shaA,document.createTextNode(' · '),actA,document.createTextNode(' · '),mk('span','age muted'),document.createTextNode(' · '),msgS,document.createTextNode(' '),mk('span','why stalebadge'));
     const msgEl=row.querySelector(".msg");
     const toggleMsg=()=>{const open=msgEl.classList.toggle("expanded");
      msgEl.setAttribute("aria-expanded",String(open));
@@ -276,7 +277,11 @@ function setTrust(id,html){
  // Literal separator inside the text: margin-only separation vanishes
  // when the strip wraps, merging two facts into one unreadable run.
  const full=html&&id!=="build"?'· '+html:html;
- if(el.dataset.html!==full){el.innerHTML=full;el.dataset.html=full}
+ if(el.dataset.html!==full){el.dataset.html=full;el.replaceChildren();
+  const doc=new DOMParser().parseFromString(full,'text/html');
+  const walk=n=>{[...n.childNodes].forEach(c=>{if(c.nodeType===3)el.appendChild(document.createTextNode(c.textContent));
+   else if(c.tagName==='B'){const b=document.createElement('b');b.className=['ok','warn','bad'].includes(c.className)?c.className:'';b.textContent=c.textContent;if(c.title)b.title=c.title;el.appendChild(b)}
+   else el.appendChild(document.createTextNode(c.textContent))})};walk(doc.body)}
  el.style.display=html?"":"none";
 }
 function renderTrust(){
@@ -329,16 +334,15 @@ function renderSpark(){
  const diskNow=diskHist.length?diskHist[diskHist.length-1]:null;
  const X=i=>472-((59-i)*(428/59));
  const pts=(h,f)=>h.map((v,i)=>X(60-h.length+i)+","+(80-f(v))).join(" ");
- const grid=[0,0.5,1].map(fr=>'<line x1="44" y1="'+(80-fr*56)+'" x2="436" y2="'+(80-fr*56)+'" stroke="#232b36"/>'
-   +'<text x="40" y="'+(83-fr*56)+'" fill="#10b981" font-size="10" text-anchor="end">'+Math.round(mx*fr)+'%</text>'
-   +'<text x="440" y="'+(83-fr*56)+'" fill="#60a5fa" font-size="10">'+Math.round(100*fr)+'%</text>').join("");
- $("spark").innerHTML=grid
-  +'<text x="44" y="14" fill="#10b981" font-size="11">CPU now '+(cpuNow==null?"—":cpuNow.toFixed(0)+"%")+" · scale 0–"+mx+"%</text>"
-  +'<text x="436" y="14" fill="#60a5fa" font-size="11" text-anchor="end">disk '+(diskNow==null?"—":diskNow+"%")+" · scale 0–100%</text>"
-  +'<text x="44" y="95" fill="#9aa7b4" font-size="10">-'+Math.round(Math.max(cpuHist.length,1)*20/60)+'m</text>'
-  +'<text x="436" y="95" fill="#9aa7b4" font-size="10" text-anchor="end">now</text>'
-  +(cpuHist.length>1?'<polyline fill="none" stroke="#10b981" stroke-width="2" points="'+pts(cpuHist,v=>(v/mx)*56)+'"/>':"")
-  +(diskHist.length>1?'<polyline fill="none" stroke="#60a5fa" stroke-width="2" points="'+pts(diskHist,v=>(v/100)*56)+'"/>':"");
+ const svg=$("spark");svg.replaceChildren();
+ const NS='http://www.w3.org/2000/svg',mkS=(tag,attrs,txt)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(txt!=null)e.textContent=txt;svg.appendChild(e)};
+ [0,.5,1].forEach(fr=>{mkS('line',{x1:44,y1:80-fr*56,x2:436,y2:80-fr*56,stroke:'#232b36'});mkS('text',{x:40,y:83-fr*56,fill:'#10b981','font-size':10,'text-anchor':'end'},Math.round(mx*fr)+'%');mkS('text',{x:440,y:83-fr*56,fill:'#60a5fa','font-size':10},Math.round(100*fr)+'%')});
+ mkS('text',{x:44,y:14,fill:'#10b981','font-size':11},'CPU now '+(cpuNow==null?'—':cpuNow.toFixed(0)+'%')+' scale 0-'+mx+'%');
+ mkS('text',{x:436,y:14,fill:'#60a5fa','font-size':11,'text-anchor':'end'},'disk '+(diskNow==null?'—':diskNow+'%')+' scale 0-100%');
+ mkS('text',{x:44,y:95,fill:'#9aa7b4','font-size':10},'-'+Math.round(Math.max(cpuHist.length,1)*20/60)+'m');
+ mkS('text',{x:436,y:95,fill:'#9aa7b4','font-size':10,'text-anchor':'end'},'now');
+ if(cpuHist.length>1)mkS('polyline',{fill:'none',stroke:'#10b981','stroke-width':2,points:pts(cpuHist,v=>(v/mx)*56)});
+ if(diskHist.length>1)mkS('polyline',{fill:'none',stroke:'#60a5fa','stroke-width':2,points:pts(diskHist,v=>(v/100)*56)});
  const mins=Math.round(cpuHist.length*20/60);
  $("sparkcap").textContent="CPU% sum (green, left scale 0–"+mx+"%) · disk% (blue, right scale 0–100%) · last "+cpuHist.length+" ticks (~"+mins+"m)";
  $("spark").setAttribute("aria-label","CPU now "+(cpuNow==null?"unknown":cpuNow.toFixed(0)+" percent")
@@ -348,9 +352,11 @@ function renderSpark(){
 function buildTable(table,caption,cols,heads){
  if(table.dataset.built==="1")return;
  table.dataset.built="1";table.dataset.heads=heads.join("|");
- table.innerHTML="<caption>"+caption+"</caption><colgroup>"
-  +Array.from({length:cols},()=>"<col>").join("")+"</colgroup><thead><tr>"
-  +heads.map(h=>"<th scope='col'>"+h+"</th>").join("")+"</tr></thead><tbody></tbody>";
+ const cap=document.createElement('caption');cap.textContent=caption;
+ const cg=document.createElement('colgroup');for(let i=0;i<cols;i++)cg.appendChild(document.createElement('col'));
+ const thead=document.createElement('thead'),tr=document.createElement('tr');
+ heads.forEach(h=>{const th=document.createElement('th');th.scope='col';th.textContent=h;tr.appendChild(th)});
+ thead.appendChild(tr);table.replaceChildren(cap,cg,thead,document.createElement('tbody'));
 }
 function setCell(td,full,short){
  td.dataset.full=full;td.dataset.short=short;
