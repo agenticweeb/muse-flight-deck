@@ -38,6 +38,9 @@ test("ntfy alert: plain text + title, never relay auth or raw JSON", async () =>
   assert.equal(seen.body, "VM silent");
   assert.equal(seen.headers.Authorization, undefined);
   assert.match(seen.headers.Title, /Flight Deck/);
+  // ntfy access token is sent (lifts anonymous IP rate limit)
+  await sendAlert("https://ntfy.sh/topic", "Bearer tk_example", "hi", cap, noSleep);
+  assert.equal(seen.headers.Authorization, "Bearer tk_example");
 });
 
 test("alert does not retry 4xx", async () => {

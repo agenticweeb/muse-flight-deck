@@ -43,7 +43,10 @@ Alerts fire on VM silence and on transitions into `WAITING`,
 30min and capped at 6/hour. `POST /alert-test/<ADMIN_SLUG>` test-fires and
 bypasses dedupe. Relay upgrade stays optional: point the URL at the Telegram
 relay `/notify` and set `OPTIONAL_ALERT_AUTH` to `Bearer <RELAY_SECRET>`;
-the payload switches to JSON automatically and auth is never sent to ntfy.
+the payload switches to JSON automatically and relay auth is never sent to
+ntfy. Anonymous ntfy publishing from shared Cloudflare egress IPs can hit
+429 rate limits; a free ntfy account access token (`OPTIONAL_ALERT_AUTH` =
+`Bearer tk_...`) lifts that limit and is sent only to ntfy.
 
 ## Security
 

@@ -28,8 +28,11 @@ export async function sendAlert(
           // Relay edge 403s requests without a Mozilla UA (proven on VM route).
           "User-Agent": "Mozilla/5.0 (compatible; MuseFlightDeck/1.0)",
           ...(ntfy ? { Title: "Muse Flight Deck", Priority: "high", Tags: "warning" } : {}),
-          // Auth belongs to the relay route; never send it to ntfy.
-          ...(!ntfy && auth ? { Authorization: auth } : {}),
+          // Relay auth never goes to ntfy; an ntfy access token
+          // (Bearer tk_...) does, and lifts the anonymous IP rate limit
+          // that shared Cloudflare egress IPs keep hitting (429).
+          ...(auth && (!ntfy || /^Bearer tk_/.test(auth) || /^Basic /.test(auth))
+            ? { Authorization: auth } : {}),
         },
         body: ntfy ? text : JSON.stringify({ text }),
         signal: AbortSignal.timeout(5000),
