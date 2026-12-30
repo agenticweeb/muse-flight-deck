@@ -64,7 +64,7 @@ A channel counts armed only after a successful send; configured-but-failed
 reads NOT proven, with webhook and email statuses shown separately.
 `POST /alert-test/<ADMIN_SLUG>` test-fires, bypasses dedupe, and returns
 both channel statuses.
-Email fallback, two routes: the Cloudflare `send_email` binding
+Email fallback is DISABLED by default (live send failed: destination address not verified in Cloudflare Email Routing); set `EMAIL_ALERT_ENABLED=1` only after verifying the address and proving a send. Two routes then exist: the Cloudflare `send_email` binding
 (`SEND_EMAIL` in wrangler config) plus `ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM`
 Worker secrets, or MailChannels via `OPTIONAL_ALERT_EMAIL` +
 `OPTIONAL_ALERT_FROM`. Proven 2026-12-30: MailChannels returns HTTP 401
