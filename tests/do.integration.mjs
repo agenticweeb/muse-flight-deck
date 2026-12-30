@@ -204,6 +204,24 @@ try {
   held.forEach((s) => { try { s.close(); } catch { /* noop */ } });
   ok("unauthenticated WebSocket cap enforced");
 
+  // Multi-run isolation: interleaved runs keep own state/progress.
+  const w0 = alerts.filter((a) => a.includes("WAITING")).length;
+  let mr = await tick({ run_id: "isoA", phase: "b", step: "s", state: "running", waiting_on: "gateA", status_age_s: 1 });
+  assert.equal(mr.json.state, "WAITING");
+  mr = await tick({ run_id: "isoB", phase: "b", step: "s", state: "running", status_age_s: 1 });
+  assert.equal(mr.json.state, "ACTIVE");
+  mr = await tick({ run_id: "isoA", phase: "b", step: "s", state: "running", waiting_on: "gateA", status_age_s: 1 });
+  assert.equal(mr.json.state, "WAITING");
+  await sleep(700);
+  assert.equal(alerts.filter((a) => a.includes("WAITING")).length, w0 + 1,
+    "isoA repeat WAITING after isoB tick must not re-alert");
+  mr = await tick({ run_id: "isoB", phase: "b", step: "s", state: "running", waiting_on: "gateB", status_age_s: 1 });
+  assert.equal(mr.json.state, "WAITING");
+  await sleep(700);
+  assert.equal(alerts.filter((a) => a.includes("WAITING")).length, w0 + 2,
+    "isoB own WAITING transition alerts independently");
+  ok("multi-run isolation: per-run state, no cross-run transition swallow/replay");
+
   // Hourly cap: distinct WAITING kinds deliver until 6 successes/hour,
   // then queue in outbox instead of delivering or vanishing.
   const beforeCap = alerts.length;
