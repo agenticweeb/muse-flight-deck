@@ -38,10 +38,16 @@ def _cache():
 
 
 def _cache_put(key, value):
+    """Atomic cache write: tmp file in same dir + os.replace, mode 600.
+    A crash mid-write must never leave torn JSON for the next tick."""
     try:
         c = _cache()
         c[key] = {"at": time.time(), "value": value}
-        CACHE_FILE.write_text(json.dumps(c))
+        tmp = CACHE_FILE.with_name(f".{CACHE_FILE.name}.{os.getpid()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(json.dumps(c))
+        os.replace(tmp, CACHE_FILE)
     except Exception:
         pass
 
@@ -67,9 +73,12 @@ def script_of(pid):
 
 
 def procs(raw=None):
-    out = raw or subprocess.run(
-        ["ps", "-eo", "pid,pcpu,pmem,etime,state,comm", "--sort=-pcpu"],
-        capture_output=True, text=True).stdout
+    try:
+        out = raw or subprocess.run(
+            ["ps", "-eo", "pid,pcpu,pmem,etime,state,comm", "--sort=-pcpu"],
+            capture_output=True, text=True, timeout=2).stdout
+    except Exception:
+        return []
     rows = []
     for line in out.splitlines()[1:16]:
         p = line.split(None, 5)
@@ -119,7 +128,9 @@ def files(now=None):
     except Exception:
         items = []
     top = [x[1] for x in sorted(items, key=lambda x: x[0], reverse=True)[:8]]
-    _cache_put("files", top)
+    # Never cache an empty result: a find timeout would poison 60s of ticks.
+    if top:
+        _cache_put("files", top)
     return [{"path": f["path"], "age_s": max(0, int(now - f["mtime"])),
              "bytes": f["bytes"]} for f in top]
 
@@ -146,13 +157,16 @@ def _poll_count(name, path, size):
     try:
         start = ent.get("size", 0) if ent.get("size", 0) < size else 0
         count = ent.get("count", 0) if start else 0
+        deadline = time.time() + 1.0
         with open(path, "rb") as fh:
             fh.seek(start)
-            while True:
+            while time.time() < deadline:
                 chunk = fh.read(262144)
                 if not chunk:
                     break
                 count += chunk.count(b"\n")
+            else:
+                return ent.get("count", 0)  # timed out: keep last exact count
         _cache_put(key, {"size": size, "count": count})
         return count
     except Exception:
@@ -183,7 +197,8 @@ def repo_state(name):
     if cached is not None:
         return cached
     result = _repo_state_uncached(name)
-    _cache_put(f"repo:{name}", result)
+    if result.get("head") is not None:  # failure stays uncached, retries next tick
+        _cache_put(f"repo:{name}", result)
     return result
 
 
@@ -226,7 +241,13 @@ def snap(now=None):
     from concurrent.futures import ThreadPoolExecutor
     names = ("quant-trading-os", "muse-flight-deck", "muse-operator-os")
     with ThreadPoolExecutor(max_workers=3) as ex:
-        repos = dict(zip(names, ex.map(repo_state, names)))
+        futs = {n: ex.submit(repo_state, n) for n in names}
+        repos = {}
+        for n, f in futs.items():
+            try:
+                repos[n] = f.result(timeout=4)
+            except Exception:
+                repos[n] = {"head": None, "dirty": None}
     try:
         du = shutil.disk_usage(str(WS))
     except Exception:

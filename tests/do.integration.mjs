@@ -80,6 +80,12 @@ try {
   assert.match(html, /id="code"/);            // manual pair-code entry
   assert.match(html, /DISCONNECTED/);          // disconnect demotion
   assert.match(html, /id="trust"/);            // alert/build/session strip
+  assert.match(html, /id="diag"/);             // copy diagnostics
+  assert.match(html, /id="reconnect"/);        // manual reconnect
+  assert.match(html, /id="histbtn"/);          // expand history
+  assert.match(html, /<h2 /);                  // h2 a11y, no h3 skip
+  assert.doesNotMatch(html, /Viewer token/);   // viewer token retired
+  assert.match(page.headers.get("strict-transport-security") || "", /max-age=/);
   assert.match(html, /has\("pair"\)/);         // ?pair= rejected
   assert.doesNotMatch(html, /get\("pair"\)\s*\|\|/);
   ok("CSP connect-src self; page has code entry, demotion, trust strip");
@@ -156,7 +162,7 @@ try {
 
   await post("/revoke", { token: ex.json.token });
   for (let i = 0; i < 50 && closeCode === null; i++) await sleep(100);
-  assert.equal(closeCode, 4001, "revoke closes the live socket");
+  assert.equal(closeCode, 4003, "revoke closes live socket with distinct 4003");
   ok("revoke closes live WebSocket");
 
   // Unauth socket cap: 8 held open, the 9th is refused.
@@ -175,6 +181,21 @@ try {
   assert.equal(ninthResult, "error", "9th unauth socket refused");
   held.forEach((s) => { try { s.close(); } catch { /* noop */ } });
   ok("unauthenticated WebSocket cap enforced");
+
+  // Hourly cap: distinct WAITING kinds deliver until 6 successes/hour,
+  // then queue in outbox instead of delivering or vanishing.
+  const beforeCap = alerts.length;
+  for (let i = 0; i < 10 && alerts.length < 6; i++) {
+    await tick({ run_id: "cap" + i, phase: "b", step: "s", state: "running", status_age_s: 1 });
+    await tick({ run_id: "cap" + i, phase: "b", step: "s", state: "running", waiting_on: "gate" + i, status_age_s: 1 });
+    await sleep(350);
+  }
+  assert.equal(alerts.length, 6, `cap holds at 6/hour (before ${beforeCap})`);
+  await tick({ run_id: "capX", phase: "b", step: "s", state: "running", status_age_s: 1 });
+  await tick({ run_id: "capX", phase: "b", step: "s", state: "running", waiting_on: "gateX", status_age_s: 1 });
+  await sleep(600);
+  assert.equal(alerts.length, 6, "7th alert capped, queued not delivered");
+  ok("alert hourly cap 6, excess queued");
 
   const at = await post(`/alert-test/${ADMIN}`);
   assert.equal(at.status, 200);

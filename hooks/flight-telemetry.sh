@@ -2,18 +2,26 @@
 # Flight Deck heartbeat: post unconditionally every poll (20s). Silence must
 # mean "VM dead", never "nothing changed". Formatter failure posts a distinct
 # marker so the deck shows FORMATTER_FAILED, not a blank NO_DATA.
-# Template: scripts/install-hook.sh substitutes the ingest slug at install.
+# The ingest slug is read from ~/.config/flight-deck/.env at runtime and fed
+# to curl via `-K -` (config on stdin): it never appears in argv (ps), in
+# this installed file, or in the repo. Installed copy is chmod 700.
 set -uo pipefail
 source "$HATCH_HOOK_RUNTIME"
-URL='https://muse-flight-deck.mochinokweguiyo.workers.dev/ping/INGEST_SLUG'
-if body=$(python3 ~/workspace/tools/telemetry_format.py 2>/dev/null) && [ -n "$body" ]; then
+ENV_FILE="$HOME/.config/flight-deck/.env"
+SLUG=$(grep -E '^INGEST_SLUG=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+if [ -z "${SLUG:-}" ]; then
+  silent 'telemetry failed: INGEST_SLUG missing in env file' '{}'
+  exit 0
+fi
+if body=$(timeout 8 python3 ~/workspace/tools/telemetry_format.py 2>/dev/null) && [ -n "$body" ]; then
   :
 else
   body="{\"formatter\":\"failed\",\"ts\":$(date +%s)}"
 fi
 post() {
-  curl -sS --max-time 5 -o /dev/null -w '%{http_code}' \
-    -X POST -H 'Content-Type: application/json' --data "$body" "$URL" 2>/dev/null
+  printf 'url = "https://muse-flight-deck.mochinokweguiyo.workers.dev/ping/%s"\n' "$SLUG" |
+    curl -sS --max-time 5 -K - -o /dev/null -w '%{http_code}' \
+      -X POST -H 'Content-Type: application/json' --data "$body" 2>/dev/null
 }
 code=$(post || echo 000)
 if [ "$code" != "200" ]; then

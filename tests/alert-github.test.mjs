@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sendAlert, isNtfy } from "../src/alert.ts";
+import { sendAlert, isNtfy, parseRetryAfter, sendEmailAlert } from "../src/alert.ts";
 import { parseRepos, shapeRepo, fetchGithub } from "../src/github.ts";
 
 const noSleep = async () => {};
@@ -13,11 +13,11 @@ const jsonRes = (data, etag) => ({
 test("alert retries 5xx then succeeds; timeout counts as failure", async () => {
   let n = 0;
   const flaky = async () => ({ ok: ++n >= 3, status: n >= 3 ? 200 : 503 });
-  assert.deepEqual(await sendAlert("https://example.invalid/hook", undefined, "hi", flaky, noSleep),
-    { ok: true, attempts: 3, status: 200 });
+  const r1 = await sendAlert("https://example.invalid/hook", undefined, "hi", flaky, noSleep);
+  assert.equal(r1.ok, true); assert.equal(r1.attempts, 3); assert.equal(r1.status, 200);
   const dead = async () => { throw new Error("timeout"); };
-  assert.deepEqual(await sendAlert("https://example.invalid/hook", "Bearer x", "hi", dead, noSleep),
-    { ok: false, attempts: 3, status: null });
+  const rd = await sendAlert("https://example.invalid/hook", "Bearer x", "hi", dead, noSleep);
+  assert.equal(rd.ok, false); assert.equal(rd.attempts, 3); assert.equal(rd.status, null);
 });
 
 test("relay alert: Mozilla UA + auth + JSON body", async () => {
@@ -56,10 +56,16 @@ test("github repo parsing rejects junk", () => {
 });
 
 test("github shaping; failure with no history shows unreachable", async () => {
-  assert.deepEqual(shapeRepo("a/b",
-    [{ sha: "abcdef1234", commit: { message: "msg\nbody" } }],
-    { workflow_runs: [{ name: "ci", status: "completed", conclusion: "success" }] }),
-    { repo: "a/b", sha: "abcdef1", msg: "msg", actions: "ci completed/success", ok: true });
+  const shaped = shapeRepo("a/b",
+    [{ sha: "abcdef1234", html_url: "https://github.com/a/b/commit/abcdef1234",
+       commit: { message: "msg\nbody", committer: { date: "2026-12-30T00:00:00Z" } } }],
+    { workflow_runs: [{ name: "ci", status: "completed", conclusion: "success",
+                        html_url: "https://github.com/a/b/actions/runs/1" }] });
+  assert.equal(shaped.sha, "abcdef1"); assert.equal(shaped.msg, "msg");
+  assert.equal(shaped.actions, "ci completed/success"); assert.equal(shaped.ok, true);
+  assert.ok(shaped.fetched_at > 0); assert.equal(shaped.commit_at, Date.parse("2026-12-30T00:00:00Z"));
+  assert.match(shaped.commit_url, /commit/); assert.match(shaped.actions_url, /runs/);
+  assert.equal(shaped.repo_url, "https://github.com/a/b");
   const res = await fetchGithub(["a/b"], { fetchFn: async () => { throw new Error("down"); } });
   assert.equal(res.rows[0].ok, false);
   assert.equal(res.rows[0].actions, "unreachable");
@@ -71,6 +77,7 @@ test("github keep-last-good: failed refresh keeps row, marks stale", async () =>
   const res = await fetchGithub(["a/b"], { prev, fetchFn: async () => { throw new Error("down"); } });
   assert.equal(res.rows[0].sha, "abc1234");
   assert.equal(res.rows[0].stale, true);
+  assert.match(res.rows[0].reason, /refresh failed/);
   assert.equal(res.reached, false);
 });
 
@@ -101,4 +108,27 @@ test("github ETag captured from 200 responses", async () => {
   assert.equal(res.rows[0].sha, "1234567");
   assert.equal(Object.values(res.etags).sort().join(","), '"c2","r2"');
   assert.equal(res.reached, true);
+});
+
+test("Retry-After parsed and honored as sleep", async () => {
+  assert.equal(parseRetryAfter("7"), 7000);
+  assert.equal(parseRetryAfter("99999"), 900_000);
+  assert.equal(parseRetryAfter(null), null);
+  const sleeps = [];
+  let n = 0;
+  const limited = async () => (++n < 2
+    ? { ok: false, status: 429, headers: { get: () => "3" } }
+    : { ok: true, status: 200, headers: { get: () => null } });
+  const r = await sendAlert("https://ntfy.sh/t", undefined, "hi", limited,
+    async (ms) => sleeps.push(ms));
+  assert.equal(r.ok, true); assert.deepEqual(sleeps, [3000]);
+});
+test("email channel posts MailChannels shape, 401 is failure not crash", async () => {
+  let seen;
+  const cap = async (url, init) => { seen = { url, init };
+    return { ok: false, status: 401, headers: { get: () => null } }; };
+  const r = await sendEmailAlert("to@example.com", "from@example.com", "alert text", cap);
+  assert.equal(r.ok, false); assert.equal(r.status, 401); assert.equal(r.channel, "email");
+  assert.match(seen.url, /mailchannels/);
+  assert.equal(JSON.parse(seen.init.body).personalizations[0].to[0].email, "to@example.com");
 });

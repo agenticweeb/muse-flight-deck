@@ -88,3 +88,31 @@ class TailAndCache(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CacheHardening(unittest.TestCase):
+    def test_cache_write_atomic_and_600(self):
+        import os, stat
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache.json"
+            with mock.patch.object(tf, "CACHE_FILE", cache):
+                tf._cache_put("k", {"v": 1})
+                self.assertEqual(json.loads(cache.read_text())["k"]["value"], {"v": 1})
+                self.assertEqual(stat.S_IMODE(os.stat(cache).st_mode), 0o600)
+                self.assertFalse(list(Path(td).glob("*.tmp")))
+
+    def test_empty_files_result_not_cached(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(tf, "WS", Path(td)), \
+                 mock.patch.object(tf, "_cache_get", return_value=None), \
+                 mock.patch.object(tf, "_cache_put") as put:
+                rows = tf.files()
+            self.assertEqual(rows, [])
+            put.assert_not_called()
+
+    def test_failed_repo_not_cached(self):
+        with mock.patch.object(tf, "_cache_get", return_value=None), \
+             mock.patch.object(tf, "_repo_state_uncached",
+                               return_value={"head": None, "dirty": None}), \
+             mock.patch.object(tf, "_cache_put") as put:
+            tf.repo_state("nope")
+        put.assert_not_called()

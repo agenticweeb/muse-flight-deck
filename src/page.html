@@ -20,7 +20,8 @@ header{display:flex;align-items:center;padding:6px 14px;flex-wrap:wrap;min-heigh
 .hero{padding:14px 14px 4px;max-width:1200px;margin:0 auto}
 .hero h1{font-size:22px;margin:2px 0 4px;line-height:1.25}
 .big{font-size:16px}.muted{color:var(--mut)}.small{font-size:12px}
-.trust{margin-top:8px;color:var(--mut);font-size:12px;line-height:1.9}.trust>span{margin-right:16px;white-space:nowrap}
+.trust{margin-top:8px;color:var(--mut);font-size:12px;line-height:1.9;display:flex;flex-wrap:wrap;gap:2px 18px}
+.trust>span{white-space:normal;overflow-wrap:anywhere}
 .trust b{color:var(--tx);font-weight:600}
 .trust .warn{color:var(--amb);font-weight:700}
 .trust .bad{color:var(--red);font-weight:700}
@@ -38,7 +39,7 @@ th{color:var(--mut);font-weight:600}
 #proc col:nth-child(1){width:11%}#proc col:nth-child(2){width:20%}#proc col:nth-child(3){width:27%}
 #proc col:nth-child(4){width:11%}#proc col:nth-child(5){width:11%}#proc col:nth-child(6){width:20%}
 #files col:nth-child(1){width:62%}#files col:nth-child(2){width:18%}#files col:nth-child(3){width:20%}
-h3{margin:0 0 10px;font-size:14px}
+h2{margin:0 0 10px;font-size:14px}
 pre{white-space:pre-wrap;word-break:break-word;margin:0;max-height:320px;overflow:auto}
 button{background:#1e2530;color:var(--tx);border:1px solid #3a4452;padding:8px 14px;border-radius:8px;font:inherit;cursor:pointer;min-height:44px}
 button:hover{border-color:#55637a}
@@ -55,7 +56,13 @@ label{font-size:12px;color:var(--mut);display:grid;gap:4px}
 .ghrow:last-child{border-bottom:0}
 .stalebadge{color:var(--amb);font-weight:700}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-@media(max-width:700px){main{grid-template-columns:1fr}.hero h1{font-size:19px}header{gap:6px 8px}}
+#alertwarn{display:none;background:#451a03;border:1px solid var(--org);color:#fed7aa;padding:10px 12px;border-radius:8px;margin-top:10px;font-weight:700}
+#alertwarn.on{display:block}
+.ghrow a{color:var(--blu);text-decoration:none}.ghrow a:hover{text-decoration:underline}
+.tap{cursor:pointer}.expanded{white-space:normal!important;overflow-wrap:anywhere}
+#history{display:none}#history.on{display:block}
+.hidebtn{display:none!important}
+@media(max-width:700px){main{grid-template-columns:1fr}.hero h1{font-size:19px}header{gap:6px 8px}.trust{gap:2px 12px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head>
 <body>
@@ -65,6 +72,8 @@ label{font-size:12px;color:var(--mut);display:grid;gap:4px}
 <span class="pill LOCKED" id="state">LOCKED</span>
 <span id="run">run —</span><span id="elapsed">elapsed —</span>
 <span id="last">last tick —</span><span id="ws" class="off" title="WebSocket connection">● offline</span>
+<button id="reconnect" type="button" class="hidebtn">Reconnect now</button>
+<button id="diag" type="button">Copy diagnostics</button>
 <button id="lock" type="button">Unlock</button>
 </header>
 </div>
@@ -72,27 +81,27 @@ label{font-size:12px;color:var(--mut);display:grid;gap:4px}
 <h1 id="hero">Locked. Pair this device to watch the run.</h1>
 <div class="big" id="sub">Open the pair link Muse sent you, or enter a pair code below.</div>
 <div class="muted small" id="meta">heartbeat 20s · stale at 75s · silence alarm at 150s</div>
+<div id="alertwarn" role="alert"></div>
 <div class="trust" id="trust" aria-label="Trust and freshness"></div>
 <div id="pairbox">
 <label>Pair code (12 characters, single use)
 <span><input id="code" type="text" placeholder="ABCD2345EFGH" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" size="16">
 <button id="codebtn" type="button">Pair this device</button></span></label>
-<label>Viewer token (fallback)
-<span><input id="tok" type="password" placeholder="Viewer token" autocomplete="off">
-<button id="pairbtn" type="button">Unlock with token</button></span></label>
 </div>
 <div id="pairerr" role="alert"></div>
 </section>
 <main id="main" class="hide">
-<section class="card"><h3>Event timeline</h3>
+<section class="card" aria-labelledby="h-timeline"><h2 id="h-timeline">Event timeline</h2>
 <svg id="spark" viewBox="0 0 480 96" width="100%" height="96" role="img" aria-label="CPU and disk sparkline, no data yet"></svg>
 <div class="muted small" id="sparkcap">CPU% sum (green) · disk% (blue)</div>
-<pre id="log" role="log" aria-label="Event log"></pre></section>
+<pre id="log" role="log" aria-label="Event log"></pre>
+<button id="histbtn" type="button" aria-expanded="false" aria-controls="history">Expand full history</button>
+<pre id="history" aria-label="Full tick history"></pre></section>
 <div class="stack">
-<section class="card"><h3>GitHub</h3><div id="github" class="muted">No GitHub data yet.</div></section>
-<section class="card"><h3>Processes</h3><table id="proc"></table></section>
-<section class="card"><h3>Hot files</h3><table id="files"></table></section>
-<section class="card"><h3>Hooks · disk · repos</h3><pre id="hooks">—</pre></section>
+<section class="card" aria-labelledby="h-github"><h2 id="h-github">GitHub</h2><div id="github" class="muted">No GitHub data yet.</div></section>
+<section class="card" aria-labelledby="h-proc"><h2 id="h-proc">Processes</h2><table id="proc"></table></section>
+<section class="card" aria-labelledby="h-files"><h2 id="h-files">Hot files</h2><table id="files"></table></section>
+<section class="card" aria-labelledby="h-hooks"><h2 id="h-hooks">Hooks · disk · repos</h2><pre id="hooks">—</pre></section>
 </div>
 </main>
 <div class="vh" id="live" aria-live="polite"></div>
@@ -106,6 +115,7 @@ const LOG_CAP=80,STALE_S=75;
 let ws=null,authState="LOCKED",curState="LOCKED",lastTickMs=0,runStartMs=0,backoff=1000,authTimer=null;
 let prev=null,cpuHist=[],diskHist=[],logLines=[];
 let skewMs=0,meta=null,session=null,doneAtMs=0,frozenElapsedS=null,silentSinceMs=0,lastRunId="";
+let curReason=null,histTicks=[],pingTimer=null,lastPongMs=0,lastGithub=[];
 const seenIds=new Set();
 const serverNow=()=>Date.now()+skewMs;
 function humanDur(s){s=Math.max(0,Math.floor(s));if(s<60)return s+"s";const m=Math.floor(s/60);if(m<60)return m+"m "+String(s%60).padStart(2,"0")+"s";const h=Math.floor(m/60);if(h<48)return h+"h "+String(m%60).padStart(2,"0")+"m";return Math.floor(h/24)+"d "+(h%24)+"h"}
@@ -115,6 +125,7 @@ function truncMid(s,n){s=String(s??"");if(s.length<=n)return s;const h=Math.floo
 function setPill(state){const p=$("state");p.textContent=state.replaceAll("_"," ");p.className="pill "+state;document.title="["+state.replaceAll("_"," ")+"] Flight Deck"}
 function announce(state){$("live").textContent="State: "+state.replaceAll("_"," ")}
 function setWs(cls,txt){const w=$("ws");w.className=cls;w.textContent="● "+txt}
+function fmtAbs(ms){if(!ms)return"—";try{return new Date(ms).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",timeZoneName:"short"})}catch(e){return new Date(ms).toISOString()}}
 function heroFor(state,tick){
  const a=obj(tick.agent),step=a.step||a.phase||"";
  switch(state){
@@ -123,10 +134,15 @@ function heroFor(state,tick){
   case "NO_RUN":return["Unlocked. No run has reported yet.","The hook posts every 20 seconds once a run starts. This page updates itself."];
   case "NO_DATA":return["Heartbeat alive, but the agent sent no status.","VM is up; the run status file is missing or empty."+(step?" Last step: "+step:"")];
   case "FORMATTER_FAILED":return["Telemetry formatter is failing on the VM.","Heartbeat reaches the deck, but the payload builder crashed. Panels show the last good tick."];
-  case "DEGRADED":return["Agent status looks stale or unclear.","Treating this as degraded, not active."+(step?" Last step: "+step:"")];
-  case "WAITING":return["Waiting on "+(a.waiting_on||"something")+".",step?("Paused at: "+step):"The run needs an outside answer before it can move."];
+  case "DEGRADED":return["Degraded: "+(curReason?curReason.cause:"agent status stale or unclear")+".",
+   (curReason?("Threshold: "+curReason.threshold+". Action: "+curReason.action+"."):"Treating this as degraded, not active.")
+   +(step?" Last step: "+step:"")];
+  case "WAITING":return["Waiting on "+(a.waiting_on||"something")+".",
+   (step?("Paused at: "+step+". "):"The run needs an outside answer before it can move. ")
+   +(curReason?("Threshold: "+curReason.threshold+"."):"")];
   case "STALL_SUSPECTED":return["No progress for 5 minutes. Stall suspected.",step?("Stuck at: "+step):"Nothing changed across recent heartbeats."];
-  case "VM_SILENT_OR_RECYCLED":return["VM silent for over 150 seconds.","The watchdog fired and alerted. Panels keep the last known tick; check GitHub for the last pushed work."];
+  case "VM_SILENT_OR_RECYCLED":return["VM silent"+(silentSinceMs?(" since "+fmtAbs(silentSinceMs)+" ("+humanDur((serverNow()-silentSinceMs)/1000)+" ago)"):" for over 150 seconds")+".",
+   "The watchdog fired and alerted. Panels keep the last known tick; check GitHub for the last pushed work."];
   case "DONE":return["Run finished.",step?("Final step: "+step):"The agent marked this run done."];
   case "DISCONNECTED":return["Connection lost. Showing the last known state.","This view may be stale. Reconnecting automatically; do not trust the state above until it says live."];
   case "ACTIVE":return[step?("Working: "+step):"Agent is working.","Phase "+(a.phase||"—")+" · "+arr(tick.processes).length+" processes tracked."];
@@ -152,40 +168,100 @@ function diffEvents(state,tick){
  }
  return ev.slice(0,12);
 }
+function renderAlertWarn(){
+ const w=$("alertwarn");if(!meta){w.className="";return}
+ const al=obj(meta.alert),last=obj(al.last);
+ if(!al.armed){w.className="on";w.textContent="⚠ Alerts NOT armed — silence will not notify anyone. Set OPTIONAL_ALERT_URL on the Worker.";return}
+ if(al.last&&!last.ok){
+  w.className="on";
+  const queued=arr(al.outbox).length;
+  w.textContent="⚠ Last alert FAILED ("+(last.kind||"alert")+(last.status?" HTTP "+last.status:" network")
+   +", "+humanDur((serverNow()-Number(last.at||serverNow()))/1000)+" ago"
+   +(queued?"; "+queued+" queued in outbox for retry":"")
+   +"). Alerts may not reach you — check the ntfy subscription / alert channel.";
+  return;
+ }
+ w.className="";w.textContent="";
+}
 function renderGithub(gh){
+ // In-place keyed updates: reuse row nodes, change text only. Rebuilding
+ // innerHTML every tick kills tap targets, selection, and scroll.
  try{
-  const rows=arr(gh);
-  if(!rows.length){$("github").textContent="No GitHub data yet.";return}
-  $("github").innerHTML=rows.map(g=>{g=obj(g);const name=String(g.repo||"").split("/")[1]||g.repo||"?";
-   return '<div class="ghrow"><strong>'+esc(name)+'</strong> <span>'+esc(g.sha||"—")+'</span> · <span>'+esc(g.actions||"—")+'</span>'
-    +(g.stale?' · <span class="stalebadge" title="Refresh failed; showing last good data">stale</span>':"")
-    +' · <span class="muted">'+esc(truncMid(g.msg||"",60))+"</span></div>"}).join("");
+  const rows=arr(gh);lastGithub=rows;
+  const box=$("github");
+  if(!rows.length){box.textContent="No GitHub data yet.";return}
+  if(box.dataset.built!=="1"){box.innerHTML="";box.dataset.built="1"}
+  const seen=new Set();
+  rows.forEach(g=>{
+   g=obj(g);const key=String(g.repo||"?");seen.add(key);
+   let row=box.querySelector('[data-repo="'+CSS.escape(key)+'"]');
+   if(!row){
+    row=document.createElement("div");row.className="ghrow";row.dataset.repo=key;
+    row.innerHTML='<strong></strong> <a class="sha" target="_blank" rel="noopener noreferrer"></a>'
+     +' · <a class="act" target="_blank" rel="noopener noreferrer"></a>'
+     +' · <span class="age muted"></span> · <span class="msg muted tap" title="Tap to expand"></span>'
+     +' <span class="why stalebadge"></span>';
+    row.querySelector(".msg").addEventListener("click",e=>e.currentTarget.classList.toggle("expanded"));
+    box.appendChild(row);
+   }
+   const name=key.split("/")[1]||key;
+   const set=(sel,txt)=>{const el=row.querySelector(sel);if(el.textContent!==txt)el.textContent=txt};
+   set("strong",name);
+   const sha=row.querySelector(".sha");set(".sha",g.sha||"—");
+   if(g.commit_url&&sha.href!==g.commit_url)sha.href=g.commit_url;
+   const act=row.querySelector(".act");set(".act",g.actions||"—");
+   if(g.actions_url&&act.href!==g.actions_url)act.href=g.actions_url;
+   const fetched=g.fetched_at?("fetched "+humanDur((serverNow()-g.fetched_at)/1000)+" ago"):"never fetched";
+   const commit=g.commit_at?("commit "+humanDur((serverNow()-g.commit_at)/1000)+" ago"):"";
+   set(".age",fetched+(commit?" · "+commit:""));
+   const msg=row.querySelector(".msg");
+   if(!msg.classList.contains("expanded"))set(".msg",truncMid(g.msg||"",60));
+   msg.dataset.full=g.msg||"";
+   if(msg.classList.contains("expanded"))set(".msg",g.msg||"");
+   set(".why",g.stale?("stale — "+(g.reason||"refresh failed")):(g.ok?"":(g.reason||"unreachable")));
+  });
+  [...box.children].forEach(el=>{if(el.dataset&&el.dataset.repo&&!seen.has(el.dataset.repo))el.remove()});
  }catch(e){$("github").textContent="GitHub panel failed to render."}
 }
+function trustSpan(id){
+ const box=$("trust");
+ let el=box.querySelector('[data-k="'+id+'"]');
+ if(!el){el=document.createElement("span");el.dataset.k=id;box.appendChild(el)}
+ return el;
+}
+function setTrust(id,html){
+ const el=trustSpan(id);
+ if(el.dataset.html!==html){el.innerHTML=html;el.dataset.html=html}
+ el.style.display=html?"":"none";
+}
 function renderTrust(){
- const parts=[];
+ // In-place: spans persist, only changed text swaps. The 1s ticker must
+ // not rebuild the strip under the reader's finger or selection.
+ renderAlertWarn();
  if(meta){
   const v=String(meta.version||"dev");
-  parts.push('<span>build <b title="'+esc(v)+'">'+esc(v.slice(0,7))+"</b></span>");
-  const al=obj(meta.alert),last=obj(al.last);
+  setTrust("build",'build <b title="'+esc(v)+'">'+esc(v.slice(0,7))+"</b>");
+  const al=obj(meta.alert),last=obj(al.last),ch=obj(al.channels);
+  const chans=[ch.webhook?"webhook":"",ch.email?"email":""].filter(Boolean).join("+");
   if(al.armed){
-   parts.push('<span>alert <b class="ok">armed</b>'+(al.last
+   setTrust("alert",'alert <b class="ok">armed</b>'+(chans?" ("+esc(chans)+")":"")+(al.last
      ?" · last "+esc(last.kind||"alert")+" "+(last.ok?'<b class="ok">ok</b>':'<b class="bad">failed'+(last.status?" "+esc(last.status):"")+"</b>")
-       +" "+humanDur((serverNow()-Number(last.at||serverNow()))/1000)+" ago"
-     :" · never fired")+"</span>");
-  }else parts.push('<span class="warn">alert NOT armed — silence will not notify anyone</span>');
-  parts.push("<span>github data <b>"+(meta.github_at?humanDur((serverNow()-meta.github_at)/1000)+" old":"never fetched")+"</b></span>");
- }
- if(session){
-  if(session.expires_at){
-   const left=(session.expires_at-serverNow())/1000;
-   parts.push("<span>session <b>"+esc(session.kind||"device")+"</b> expires "
-    +new Date(session.expires_at).toLocaleString()+" ("+(left<86400?'<b class="warn">'+humanDur(left)+" left</b>":humanDur(left)+" left")+")</span>");
-  }else parts.push("<span>session <b>"+esc(session.kind||"viewer")+"</b> (no expiry)</span>");
- }
- if(Math.abs(skewMs)>2000)parts.push('<span class="warn">device clock skew '+(skewMs>0?"+":"")+Math.round(skewMs/1000)+"s vs server; ages use server time</span>");
- else if(meta)parts.push("<span>clock <b>ok</b> vs server</span>");
- $("trust").innerHTML=parts.join(" · ");
+       +" "+humanDur((serverNow()-Number(last.at||serverNow()))/1000)+" ago ("+esc(fmtAbs(Number(last.at)))+")"
+     :" · never fired")
+     +(arr(al.outbox).length?' · <b class="warn">'+arr(al.outbox).length+" in outbox</b>":""));
+  }else setTrust("alert",'<b class="warn">alert NOT armed</b>');
+  setTrust("github","github data <b>"+(meta.github_at?humanDur((serverNow()-meta.github_at)/1000)+" old":"never fetched")+"</b>");
+ }else{setTrust("build","");setTrust("alert","");setTrust("github","")}
+ if(session&&session.expires_at){
+  const left=(session.expires_at-serverNow())/1000;
+  setTrust("session","session <b>"+esc(session.kind||"device")+"</b> expires "
+   +esc(fmtAbs(session.expires_at))+" ("+(left<86400?'<b class="warn">'+humanDur(left)+" left</b>":humanDur(left)+" left")+")");
+ }else setTrust("session","");
+ if(Math.abs(skewMs)>2000)setTrust("clock",'<b class="warn">device clock skew '+(skewMs>0?"+":"")+Math.round(skewMs/1000)+"s vs server; ages use server time</b>");
+ else if(meta)setTrust("clock","clock <b>ok</b> vs server");
+ else setTrust("clock","");
+ if(silentSinceMs)setTrust("silent",'<b class="bad">silent since '+esc(fmtAbs(silentSinceMs))+"</b> ("+humanDur((serverNow()-silentSinceMs)/1000)+" ago)");
+ else setTrust("silent","");
 }
 function applyMeta(m){
  if(!m||typeof m!=="object")return;
@@ -202,7 +278,10 @@ function renderSpark(){
   '<line x1="8" y1="84" x2="472" y2="84" stroke="#232b36"/>'
   +'<text x="8" y="14" fill="#10b981" font-size="11">CPU now '+(cpuNow==null?"—":cpuNow.toFixed(0)+"%")+" · max "+mx.toFixed(0)+"%</text>"
   +'<text x="330" y="14" fill="#60a5fa" font-size="11">disk '+(diskNow==null?"—":diskNow+"%")+"</text>"
-  +'<text x="8" y="95" fill="#9aa7b4" font-size="10">0</text>'
+  +'<text x="8" y="95" fill="#9aa7b4" font-size="10">0%</text>'
+  +'<text x="8" y="52" fill="#9aa7b4" font-size="10">'+Math.round(mx/2)+'%</text>'
+  +'<text x="440" y="95" fill="#9aa7b4" font-size="10">now</text>'
+  +'<text x="200" y="95" fill="#9aa7b4" font-size="10">-'+Math.round(cpuHist.length*20/60)+'m</text>'
   +'<polyline fill="none" stroke="#10b981" stroke-width="2" points="'+pts(cpuHist,v=>(v/mx)*62)+'"/>'
   +'<polyline fill="none" stroke="#60a5fa" stroke-width="2" points="'+pts(diskHist,v=>(v/100)*62)+'"/>';
  const mins=Math.round(cpuHist.length*20/60);
@@ -245,6 +324,7 @@ function render(state,tick,tsMs,id,opts){
    frozenElapsedS=runStartMs?Math.max(0,(tms-runStartMs)/1000):null;
   }
   if(state!=="VM_SILENT_OR_RECYCLED")silentSinceMs=0;
+  if(opts&&opts.reason)curReason=opts.reason;
   const changed=curState!==state;
   curState=state;setPill(state);if(changed)announce(state);
   $("run").textContent="run "+(a.run_id||lastRunId||"—");
@@ -263,6 +343,10 @@ function render(state,tick,tsMs,id,opts){
 }
 function renderReplay(ticks){
  // Collapse history: seed sparkline + one summary line, render latest only.
+ // Full history stays one tap away (Expand full history).
+ histTicks=ticks;
+ $("history").textContent=ticks.map(t=>fmtAbs(t.ts)+"  "+String(t.state).replaceAll("_"," ")
+   +(obj(t.tick).agent&&obj(t.tick).agent.step?"  "+obj(t.tick).agent.step:"")).join("\n");
  cpuHist=[];diskHist=[];logLines=[];prev=null;
  ticks.forEach(t=>{
   const tick=obj(t.tick);
@@ -276,7 +360,7 @@ function renderReplay(ticks){
   pushLog(last.ts,"replayed "+ticks.length+" ticks · "+ticks[0].state.replaceAll("_"," ")
    +" → "+last.state.replaceAll("_"," ")+" (history collapsed)");
  }
- render(last.state,last.tick,last.ts,null,{skipHist:true});
+ render(last.state,last.tick,last.ts,null,{skipHist:true,reason:last.reason});
 }
 setInterval(()=>{
  if(curState==="DONE"&&frozenElapsedS!=null){
@@ -287,13 +371,14 @@ setInterval(()=>{
  if(lastTickMs&&authState!=="LOCKED"){
   const ageS=Math.floor((serverNow()-lastTickMs)/1000);
   $("last").textContent=curState==="DONE"
-   ?"finished "+new Date(doneAtMs||lastTickMs).toLocaleTimeString()+" · "+humanDur(ageS)+" ago"
-   :"last tick "+humanDur(ageS)+" ago";
+   ?"finished "+fmtAbs(doneAtMs||lastTickMs)+" · "+humanDur(ageS)+" ago"
+   :"last tick "+humanDur(ageS)+" ago ("+fmtAbs(lastTickMs)+")";
   const stale=ageS>STALE_S&&curState!=="DONE"&&authState==="LIVE";
   const disc=authState==="RECONNECTING";
   $("stale").className=(stale||disc)?"on":"";
   if(disc)$("stale").textContent="DISCONNECTED — last known state, may be stale. Reconnecting…";
-  else if(stale)$("stale").textContent="STALE — no heartbeat for "+humanDur(ageS)+". VM may be silent; alarm fires at 150s.";
+  else if(stale)$("stale").textContent="STALE — no heartbeat for "+humanDur(ageS)
+   +(silentSinceMs?(" · silent since "+fmtAbs(silentSinceMs)):"")+". VM may be silent; alarm fires at 150s.";
  }
  if(meta)renderTrust();
 },1000);
@@ -320,8 +405,19 @@ function connect(){
   let m;try{m=JSON.parse(e.data)}catch(err){return}
   if(m.meta)applyMeta(m.meta);
   if(m.type==="auth_ok"){
-   clearTimeout(authTimer);authState="LIVE";backoff=1000;setWs("live","live");
-   session=m.session||null;renderTrust();
+   clearTimeout(authTimer);authState="LIVE";backoff=1000;setWs("live","live");$("reconnect").className="hidebtn";
+   session=m.session||null;
+   if(m.silent_since)silentSinceMs=m.silent_since;
+   renderTrust();
+   // Keepalive ping: proves the socket, refreshes server clock/meta even
+   // when DONE (no ticks, no stale banner, session expiry stays honest).
+   clearInterval(pingTimer);lastPongMs=Date.now();
+   pingTimer=setInterval(()=>{
+    if(ws&&ws.readyState===WebSocket.OPEN){
+     if(Date.now()-lastPongMs>70000){try{ws.close()}catch(e){}return}
+     try{ws.send(JSON.stringify({type:"ping"}))}catch(e){}
+    }
+   },25000);
    $("main").className="";$("stale").className="";
    if(m.github)renderGithub(m.github);
    const ticks=arr(m.ticks);
@@ -330,12 +426,18 @@ function connect(){
   }else if(m.type==="tick"){
    if(m.silent_since)silentSinceMs=m.silent_since;
    if(m.github)renderGithub(m.github);
-   render(m.state,m.tick,m.ts,m.id);
+   render(m.state,m.tick,m.ts,m.id,{reason:m.reason});
   }else if(m.type==="github"){renderGithub(m.github)}
+  else if(m.type==="pong"){lastPongMs=Date.now()}
  };
  sock.onclose=e=>{
-  if(ws===sock)ws=null;clearTimeout(authTimer);
-  if(e.code===4001){localStorage.removeItem("fd_token");session=null;showLocked("Session expired or revoked. Ask Muse for a fresh pair link, or enter a new pair code below.");return}
+  if(ws===sock)ws=null;clearTimeout(authTimer);clearInterval(pingTimer);
+  // Distinct codes, distinct copy: 4001 bad auth, 4002 expired, 4003 revoked.
+  const dead={4001:"Session not recognized (bad auth). Ask Muse for a fresh pair link, or enter a new pair code below.",
+   4002:"Session expired. Ask Muse for a fresh pair link, or enter a new pair code below.",
+   4003:"Session revoked. Pair this device again to watch."};
+  if(dead[e.code]){localStorage.removeItem("fd_token");session=null;$("reconnect").className="hidebtn";showLocked(dead[e.code]);return}
+  if(e.code===4004){/* auth timeout: token may still be valid, retry below */}
   if(authState==="LOCKED")return;
   // Demote immediately: a green ACTIVE pill on a dead socket is a lie.
   authState="RECONNECTING";setWs("auth","reconnecting");
@@ -343,6 +445,7 @@ function connect(){
   const[h,sub]=heroFor("DISCONNECTED",{});$("hero").textContent=h;$("sub").textContent=sub;
   $("stale").className="on";
   $("stale").textContent="DISCONNECTED — last known state, may be stale. Reconnecting…";
+  $("reconnect").className="";
   setTimeout(connect,backoff+Math.random()*500);backoff=Math.min(30000,backoff*2);
  };
  sock.onerror=()=>{try{sock.close()}catch(err){}};
@@ -379,15 +482,55 @@ $("codebtn").onclick=()=>{
  exchange(c,true);
 };
 $("code").addEventListener("keydown",e=>{if(e.key==="Enter")$("codebtn").click()});
-$("pairbtn").onclick=()=>{const t=$("tok").value.trim();if(t){localStorage.setItem("fd_token",t);$("tok").value="";connect()}};
-$("tok").addEventListener("keydown",e=>{if(e.key==="Enter")$("pairbtn").click()});
-$("lock").onclick=()=>{
+$("lock").onclick=async()=>{
  const tok=localStorage.getItem("fd_token");
  if(!tok){$("code").focus();return}
  authState="LOCKED";
- fetch("/revoke",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:tok})}).catch(()=>{});
+ $("lock").disabled=true;$("lock").textContent="Revoking…";
+ // Await the revoke: locking must mean the server killed the session,
+ // not just that this tab forgot it. Timeout keeps the UI unstuck.
+ let revoked=false;
+ try{
+  const r=await Promise.race([
+   fetch("/revoke",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:tok})}),
+   new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),5000))]);
+  revoked=r.ok;
+ }catch(e){revoked=false}
  localStorage.removeItem("fd_token");session=null;
  if(ws){try{ws.close()}catch(e){}ws=null}
- showLocked("Locked. This device's session was revoked; pair again to watch.");
+ $("lock").disabled=false;
+ showLocked(revoked
+  ?"Locked. This device's session was revoked on the server; pair again to watch."
+  :"Locked locally, but the server revoke did not confirm. The session may still exist; use revoke-all if this device is lost.");
 };
+$("reconnect").onclick=()=>{backoff=1000;if(ws){try{ws.close()}catch(e){}ws=null}authState="RECONNECTING";connect()};
+$("histbtn").onclick=()=>{
+ const h=$("history"),open=h.className!=="on";
+ h.className=open?"on":"";
+ $("histbtn").textContent=open?"Collapse history":"Expand full history";
+ $("histbtn").setAttribute("aria-expanded",String(open));
+};
+$("diag").onclick=async()=>{
+ // Diagnostics carry no token/slug: safe to paste to Muse.
+ const d={state:curState,auth:authState,build:meta?meta.version:null,
+  alert:meta?meta.alert:null,github_at:meta?meta.github_at:null,
+  github:lastGithub.map(g=>({repo:g.repo,sha:g.sha,actions:g.actions,
+    fetched_at:g.fetched_at||null,stale:Boolean(g.stale),reason:g.reason||""})),
+  session_expires_at:session?session.expires_at:null,
+  silent_since:silentSinceMs||null,last_tick_ms:lastTickMs||null,
+  skew_ms:Math.round(skewMs),reason:curReason,at:new Date().toISOString()};
+ const text=JSON.stringify(d,null,1);
+ try{await navigator.clipboard.writeText(text);$("diag").textContent="Copied ✓"}
+ catch(e){
+  const ta=document.createElement("textarea");ta.value=text;document.body.appendChild(ta);
+  ta.select();try{document.execCommand("copy");$("diag").textContent="Copied ✓"}catch(e2){$("diag").textContent="Copy failed"}
+  ta.remove();
+ }
+ setTimeout(()=>{$("diag").textContent="Copy diagnostics"},2000);
+};
+// Tap-to-expand truncated cells (title tooltips do not exist on touch).
+document.addEventListener("click",e=>{
+ const td=e.target.closest&&e.target.closest("td[title]");
+ if(td&&td.title&&td.textContent.includes("…")){td.textContent=td.title;td.classList.add("expanded")}
+});
 </script></body></html>

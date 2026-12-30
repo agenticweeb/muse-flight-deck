@@ -5,6 +5,13 @@
 export interface GithubRepo {
   repo: string; sha: string; msg: string; actions: string; ok: boolean;
   stale?: boolean;
+  /** ms epoch this repo last answered (200/304); null = never */
+  fetched_at?: number | null;
+  /** ms epoch of the head commit */
+  commit_at?: number | null;
+  /** why this row is stale/unreachable, plain text */
+  reason?: string;
+  repo_url?: string; commit_url?: string; actions_url?: string;
 }
 export const GITHUB_CACHE_MS = 120_000;
 export const DEFAULT_REPOS =
@@ -18,12 +25,21 @@ export function parseRepos(csv: string | undefined): string[] {
 export function shapeRepo(repo: string, commits: unknown, runs: unknown): GithubRepo {
   const c = Array.isArray(commits) ? (commits[0] as Record<string, any>) : undefined;
   const run = (runs as Record<string, any>)?.workflow_runs?.[0];
+  const commitMs = Date.parse(c?.commit?.committer?.date || c?.commit?.author?.date || "");
   return {
     repo,
     sha: typeof c?.sha === "string" ? c.sha.slice(0, 7) : "",
     msg: String(c?.commit?.message || "").split("\n")[0]?.slice(0, 120) ?? "",
     actions: run ? `${run.name} ${run.status}/${run.conclusion || "—"}` : "none",
     ok: Boolean(c),
+    fetched_at: Date.now(),
+    commit_at: Number.isFinite(commitMs) ? commitMs : null,
+    reason: "",
+    repo_url: `https://github.com/${repo}`,
+    commit_url: typeof c?.html_url === "string" ? c.html_url
+      : (c?.sha ? `https://github.com/${repo}/commit/${c.sha}` : `https://github.com/${repo}`),
+    actions_url: typeof run?.html_url === "string" ? run.html_url
+      : `https://github.com/${repo}/actions`,
   };
 }
 
@@ -76,20 +92,31 @@ export async function fetchGithub(
       if (commits.etag) etags[cUrl] = commits.etag;
       if (runs.etag) etags[rUrl] = runs.etag;
       if (commits.notModified && runs.notModified && prev) {
-        return { ...prev, stale: false };
+        return { ...prev, stale: false, fetched_at: Date.now(), reason: "" };
       }
       const shaped = shapeRepo(
         repo,
         commits.notModified ? [{ sha: prev?.sha ?? "", commit: { message: prev?.msg ?? "" } }] : commits.data,
         runs.notModified ? null : runs.data,
       );
-      if (runs.notModified && prev) shaped.actions = prev.actions;
-      if (commits.notModified && prev) { shaped.sha = prev.sha; shaped.msg = prev.msg; shaped.ok = prev.ok; }
+      if (runs.notModified && prev) { shaped.actions = prev.actions; shaped.actions_url = prev.actions_url; }
+      if (commits.notModified && prev) {
+        shaped.sha = prev.sha; shaped.msg = prev.msg; shaped.ok = prev.ok;
+        shaped.commit_at = prev.commit_at ?? null; shaped.commit_url = prev.commit_url;
+      }
       return shaped;
-    } catch {
+    } catch (e) {
       // Keep last good; only a repo that never succeeded shows unreachable.
-      if (prev && prev.ok) return { ...prev, stale: true };
-      return { repo, sha: "", msg: "", actions: "unreachable", ok: false };
+      // Reason names the failure (HTTP status / timeout), age stays honest.
+      const reason = e instanceof Error && /github \d+/.test(e.message)
+        ? `GitHub ${e.message.replace("github ", "HTTP ")}`
+        : "network/timeout reaching GitHub";
+      if (prev && prev.ok) return { ...prev, stale: true, reason: `refresh failed: ${reason}` };
+      return { repo, sha: "", msg: "", actions: "unreachable", ok: false,
+        fetched_at: null, commit_at: null, reason,
+        repo_url: `https://github.com/${repo}`,
+        commit_url: `https://github.com/${repo}`,
+        actions_url: `https://github.com/${repo}/actions` };
     }
   }));
   return { rows, etags, reached };

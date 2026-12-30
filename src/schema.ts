@@ -110,13 +110,90 @@ export function deriveState(t: Tick, nowMs: number, lastProgressMs: number): Fli
   const a = t.agent;
   if (t.formatter === "failed") return "FORMATTER_FAILED";
   if (DONE_STATES.has(a.state)) return "DONE";
-  if (a.waiting_on) return "WAITING";
+  // A stale WAITING is not trustworthy: the status file stopped moving,
+  // so nobody can tell whether the run still waits or died waiting.
+  if (a.waiting_on && a.status_age_s !== null && a.status_age_s <= STATUS_FRESH_S) return "WAITING";
+  if (a.waiting_on) return "DEGRADED"; // stale/unknown-age waiting, before stall logic
   const hasAgent = Boolean(a.run_id || a.phase || a.step || a.state);
   if (!hasAgent) return "NO_DATA";
   if (a.state === "stall_suspected" || a.state === "stalled") return "STALL_SUSPECTED";
   if (lastProgressMs > 0 && nowMs - lastProgressMs >= STALL_S * 1000) return "STALL_SUSPECTED";
-  const fresh = a.status_age_s === null || a.status_age_s <= STATUS_FRESH_S;
+  // Unknown status age is not freshness. Null age degrades, never activates.
+  const fresh = a.status_age_s !== null && a.status_age_s <= STATUS_FRESH_S;
   if (ACTIVE_STATES.has(a.state) && fresh) return "ACTIVE";
   if ((a.phase || a.step) && fresh && (a.state === "" || ACTIVE_STATES.has(a.state))) return "ACTIVE";
   return "DEGRADED";
+}
+
+export interface StateReason { cause: string; threshold: string; action: string }
+
+/** Plain cause/threshold/action for every non-ACTIVE state. The page renders
+ *  this verbatim in the hero so DEGRADED never reads as a mystery. */
+export function deriveReason(t: Tick, state: FlightState, nowMs: number, lastProgressMs: number): StateReason {
+  const a = t.agent;
+  const age = a.status_age_s;
+  switch (state) {
+    case "FORMATTER_FAILED":
+      return { cause: "telemetry formatter crashed on the VM", threshold: "heartbeat ok, payload empty",
+        action: "check ~/workspace/tools/telemetry_format.py on the VM" };
+    case "NO_DATA":
+      return { cause: "heartbeat alive, agent status file missing or empty", threshold: "no run_id/phase/step/state",
+        action: "check ~/.muse_status.json writer" };
+    case "WAITING":
+      return { cause: `waiting on ${a.waiting_on || "something"}`, threshold: `status age ${age ?? "?"}s of ${STATUS_FRESH_S}s fresh limit`,
+        action: "answer the waiting gate; stale waiting degrades after 300s" };
+    case "STALL_SUSPECTED":
+      return { cause: "no progress signal changed", threshold: `${STALL_S}s without step/file/git change`,
+        action: "inspect the stuck step; nudge or restart the run" };
+    case "VM_SILENT_OR_RECYCLED":
+      return { cause: "no heartbeat reached the deck", threshold: `${ALARM_S}s silence alarm`,
+        action: "check GitHub for last pushed work, then the VM" };
+    case "DONE":
+      return { cause: "agent marked the run done", threshold: "alarm cancelled, clock frozen",
+        action: "none; pair a new run when ready" };
+    case "DEGRADED": {
+      if (a.waiting_on && (age === null || age > STATUS_FRESH_S)) {
+        return { cause: `WAITING on ${a.waiting_on} but status is stale`,
+          threshold: `status age ${age === null ? "unknown" : age + "s"} exceeds ${STATUS_FRESH_S}s fresh limit`,
+          action: "confirm the run still waits; refresh the status file or answer the gate" };
+      }
+      if (age === null) {
+        return { cause: "status file age unknown (null)", threshold: `fresh limit ${STATUS_FRESH_S}s cannot be proven`,
+          action: "fix the formatter status_age_s field; unknown age never counts as active" };
+      }
+      if (age > STATUS_FRESH_S) {
+        return { cause: "agent status file stopped moving", threshold: `status age ${age}s exceeds ${STATUS_FRESH_S}s fresh limit`,
+          action: "check whether the run died or the status writer stalled" };
+      }
+      return { cause: `unknown agent state "${a.state || "(empty)"}"`, threshold: "ACTIVE needs running state or phase/step with fresh status",
+        action: "fix the status writer state value" };
+    }
+    default:
+      return { cause: "positive evidence of work", threshold: `status age ${age ?? "?"}s within ${STATUS_FRESH_S}s`,
+        action: "none" };
+  }
+}
+
+export interface AlarmDecision { action: "cancel" | "silence" | "wait" | "retry-outbox"; nextAt: number | null }
+/** Pure alarm decision, unit-tested: DONE cancels silence, outbox retries
+ *  keep their own schedule even after DONE. */
+export function decideAlarm(opts: {
+  state: string; lastTickMs: number; nowMs: number; alarmS?: number; outboxNextMs?: number | null;
+}): AlarmDecision {
+  const alarmMs = (opts.alarmS ?? ALARM_S) * 1000;
+  const outbox = opts.outboxNextMs ?? null;
+  if (opts.state === "DONE") {
+    return outbox && outbox > opts.nowMs
+      ? { action: "retry-outbox", nextAt: outbox }
+      : outbox ? { action: "retry-outbox", nextAt: opts.nowMs }
+      : { action: "cancel", nextAt: null };
+  }
+  const silenceAt = opts.lastTickMs + alarmMs;
+  if (opts.nowMs >= silenceAt && opts.state !== "VM_SILENT_OR_RECYCLED") {
+    return { action: "silence", nextAt: opts.nowMs + 600_000 };
+  }
+  const candidates = [opts.state === "VM_SILENT_OR_RECYCLED" ? opts.nowMs + 600_000 : silenceAt,
+    ...(outbox ? [outbox] : [])];
+  return { action: outbox && outbox <= opts.nowMs ? "retry-outbox" : "wait",
+    nextAt: Math.min(...candidates) };
 }

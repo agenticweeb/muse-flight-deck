@@ -66,3 +66,25 @@ test("formatter failure is its own state, distinct from NO_DATA", () => {
   assert.equal(sanitizeTick({ formatter: "junk" }).formatter, "");
   assert.equal(deriveState(base({}), NOW, NOW), "NO_DATA");
 });
+
+import { deriveReason, decideAlarm } from "../src/schema.ts";
+test("null status age degrades, never activates", () => {
+  assert.equal(deriveState(base({ run_id: "r", state: "running", step: "s" }), NOW, NOW), "DEGRADED");
+  const r = deriveReason(base({ run_id: "r", state: "running" }), "DEGRADED", NOW, NOW);
+  assert.match(r.cause, /unknown/); assert.match(r.threshold, /300s/); assert.ok(r.action);
+});
+test("stale WAITING degrades with cause/threshold/action", () => {
+  const t = base({ run_id: "r", state: "running", waiting_on: "critic", status_age_s: 9999 });
+  assert.equal(deriveState(t, NOW, NOW), "DEGRADED");
+  const r = deriveReason(t, "DEGRADED", NOW, NOW);
+  assert.match(r.cause, /WAITING on critic/); assert.match(r.threshold, /9999s exceeds 300s/);
+  assert.equal(deriveState(base({ run_id: "r", waiting_on: "x", status_age_s: 5 }), NOW, NOW), "WAITING");
+});
+test("decideAlarm: DONE cancels, outbox survives DONE, silence fires", () => {
+  assert.deepEqual(decideAlarm({ state: "DONE", lastTickMs: 0, nowMs: 999_000 }),
+    { action: "cancel", nextAt: null });
+  assert.equal(decideAlarm({ state: "DONE", lastTickMs: 0, nowMs: 1000, outboxNextMs: 5000 }).action,
+    "retry-outbox");
+  assert.equal(decideAlarm({ state: "ACTIVE", lastTickMs: 0, nowMs: 151_000 }).action, "silence");
+  assert.equal(decideAlarm({ state: "ACTIVE", lastTickMs: 0, nowMs: 1000 }).nextAt, 150_000);
+});
