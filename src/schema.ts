@@ -2,7 +2,7 @@
 // storage, broadcast, or the page. Pure module: unit-tested under node:test.
 export type FlightState =
   | "ACTIVE" | "WAITING" | "STALL_SUSPECTED" | "VM_SILENT_OR_RECYCLED"
-  | "DONE" | "NO_DATA" | "DEGRADED";
+  | "DONE" | "NO_DATA" | "DEGRADED" | "FORMATTER_FAILED";
 
 export interface AgentInfo {
   run_id: string; phase: string; step: string; waiting_on: string;
@@ -10,6 +10,7 @@ export interface AgentInfo {
 }
 export interface Tick {
   ts: number;
+  formatter: string;
   agent: AgentInfo;
   processes: Array<{ pid: number; pcpu: number; pmem: number; etime: string; state: string; comm: string; script: string }>;
   files: Array<{ path: string; age_s: number; bytes: number }>;
@@ -72,7 +73,9 @@ export function sanitizeTick(raw: unknown): Tick {
   }
   const d = obj(b.disk);
   return {
-    ts: num(b.ts, 0, 4102444800) ?? 0, agent, processes, files,
+    ts: num(b.ts, 0, 4102444800) ?? 0,
+    formatter: b.formatter === "failed" ? "failed" : b.formatter === "ok" ? "ok" : "",
+    agent, processes, files,
     git: repo(b.git), repos,
     disk: { used_pct: num(d.used_pct, 0, 100), free_gb: num(d.free_gb, 0, 1e6) },
     hooks,
@@ -105,6 +108,7 @@ const ACTIVE_STATES = new Set(["running", "active", "working", "in_progress", "i
  */
 export function deriveState(t: Tick, nowMs: number, lastProgressMs: number): FlightState {
   const a = t.agent;
+  if (t.formatter === "failed") return "FORMATTER_FAILED";
   if (DONE_STATES.has(a.state)) return "DONE";
   if (a.waiting_on) return "WAITING";
   const hasAgent = Boolean(a.run_id || a.phase || a.step || a.state);

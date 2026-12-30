@@ -1,1 +1,22 @@
-{"devDependencies":{"@cloudflare/workers-types":"^4.20251225.0","typescript":"^5.9.3","wrangler":"^4.54.0"},"license":"LicenseRef-MITNC-1.1","name":"muse-flight-deck","private":true,"scripts":{"build:page":"node scripts/build-page.mjs","check:page":"node scripts/build-page.mjs && git diff --exit-code -- src/page.generated.ts public/index.html","ci":"npm run check:page && npm run typecheck && npm test && npm run test:py","test":"node --test tests/*.test.mjs","test:py":"python3 -m unittest discover -s tests -p 'test_*.py' -v","typecheck":"tsc --noEmit"},"type":"module","version":"2.0.0"}
+{
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251225.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.54.0"
+  },
+  "license": "LicenseRef-MITNC-1.1",
+  "name": "muse-flight-deck",
+  "private": true,
+  "scripts": {
+    "build:page": "node scripts/build-page.mjs",
+    "check:page": "node scripts/build-page.mjs && git diff --exit-code -- src/page.generated.ts public/index.html",
+    "ci": "npm run check:page && npm run typecheck && npm test && npm run test:py && npm run test:hook && npm run test:do",
+    "test": "node --test tests/*.test.mjs",
+    "test:py": "python3 -m unittest discover -s tests -p 'test_*.py' -v",
+    "typecheck": "tsc --noEmit",
+    "test:do": "node tests/do.integration.mjs",
+    "test:hook": "bash tests/hook-install.test.sh"
+  },
+  "type": "module",
+  "version": "2.0.0"
+}

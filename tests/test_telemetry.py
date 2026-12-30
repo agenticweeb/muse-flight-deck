@@ -1,4 +1,4 @@
-import json, sys, time, unittest
+import json, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -51,6 +51,40 @@ class Procs(unittest.TestCase):
         rows = tf.procs(raw)
         self.assertEqual([r["comm"] for r in rows], ["python3"])
 
+
+
+
+class TailAndCache(unittest.TestCase):
+    def test_tail_lines_reads_only_tail(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as fh:
+            for i in range(5000):
+                fh.write(json.dumps({"i": i}) + "\n")
+            name = fh.name
+        lines, size = tf._tail_lines(name, nbytes=4096)
+        self.assertLess(len(lines), 500)
+        self.assertEqual(json.loads(lines[-1])["i"], 4999)
+        self.assertGreater(size, 4096)
+
+    def test_files_returns_hot_files_with_ages(self):
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "hot.txt").write_text("x")
+            with mock.patch.object(tf, "WS", Path(td)), \
+                 mock.patch.object(tf, "_cache_get", return_value=None), \
+                 mock.patch.object(tf, "_cache_put", return_value=None):
+                rows = tf.files()
+        self.assertTrue(rows)
+        for r in rows:
+            self.assertIn("path", r)
+            self.assertGreaterEqual(r["age_s"], 0)
+            self.assertFalse(tf.DENY.search(r["path"]))
+
+    def test_snap_marks_formatter_ok(self):
+        with tempfile.TemporaryDirectory() as td:
+            for n in ("quant-trading-os", "muse-flight-deck", "muse-operator-os"):
+                (Path(td) / n).mkdir()
+            with mock.patch.object(tf, "WS", Path(td)):
+                snap = tf.snap()
+        self.assertEqual(snap["formatter"], "ok")
 
 if __name__ == "__main__":
     unittest.main()

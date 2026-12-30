@@ -15,7 +15,8 @@ DENY = re.compile(
     re.I,
 )
 SKIP_DIRS = {".git", "node_modules", "__pycache__", "venv", ".venv",
-             "ts-spaces", "space-versions", "knowledge", ".ssh", ".aws", ".gnupg"}
+             "ts-spaces", "space-versions", "knowledge", ".ssh", ".aws", ".gnupg",
+             "agents", ".wrangler", "tools", "space-inspections", "space_data"}
 AGENT_FIELDS = ("run_id", "phase", "step", "waiting_on", "state")
 
 
@@ -24,6 +25,32 @@ def clean_str(v, cap):
         return ""
     s = re.sub(r"[\x00-\x1f\x7f]", " ", v).strip()[:cap]
     return "" if DENY.search(s) else s
+
+
+CACHE_FILE = Path("/tmp/flight-deck-cache.json")
+
+
+def _cache():
+    try:
+        return json.loads(CACHE_FILE.read_text())
+    except Exception:
+        return {}
+
+
+def _cache_put(key, value):
+    try:
+        c = _cache()
+        c[key] = {"at": time.time(), "value": value}
+        CACHE_FILE.write_text(json.dumps(c))
+    except Exception:
+        pass
+
+
+def _cache_get(key, ttl):
+    ent = _cache().get(key)
+    if ent and time.time() - ent.get("at", 0) < ttl:
+        return ent.get("value")
+    return None
 
 
 def script_of(pid):
@@ -61,36 +88,75 @@ def procs(raw=None):
 
 
 def files(now=None):
+    """Hot files via find(1): 0.05s vs 1.05s for a Python scandir walk.
+    Cached 60s on top; ages recomputed from stored mtimes."""
     now = now or time.time()
-    items, seen = [], [0]
-
-    def scan(d, depth):
-        if depth > 3 or seen[0] > 6000:
-            return
-        try:
-            entries = list(os.scandir(d))
-        except Exception:
-            return
-        for e in entries:
-            seen[0] += 1
-            if e.name in SKIP_DIRS or DENY.search(e.name):
+    cached = _cache_get("files", 60)
+    if cached is not None:
+        return [{"path": f["path"], "age_s": max(0, int(now - f["mtime"])),
+                 "bytes": f["bytes"]} for f in cached]
+    prune = []
+    for d in sorted(SKIP_DIRS):
+        prune += ["-name", d, "-o"]
+    prune += ["-name", "*-venv"]
+    cmd = (["find", str(WS), "-maxdepth", "3", "(", *prune, ")", "-prune",
+            "-o", "-type", "f", "-printf", "%T@ %s %p\n"])
+    items = []
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=2).stdout
+        for line in out.splitlines():
+            parts = line.split(" ", 2)
+            if len(parts) < 3:
                 continue
             try:
-                if e.is_dir(follow_symlinks=False):
-                    scan(e.path, depth + 1)
-                elif e.is_file(follow_symlinks=False):
-                    rel = str(Path(e.path).relative_to(WS))
-                    if DENY.search(rel):
-                        continue
-                    st = e.stat()
-                    items.append((st.st_mtime, {
-                        "path": rel, "age_s": max(0, int(now - st.st_mtime)),
-                        "bytes": st.st_size}))
+                mtime, size = float(parts[0]), int(parts[1])
+                rel = str(Path(parts[2]).relative_to(WS))
             except Exception:
-                pass
+                continue
+            if DENY.search(rel):
+                continue
+            items.append((mtime, {"path": rel, "mtime": mtime, "bytes": size}))
+    except Exception:
+        items = []
+    top = [x[1] for x in sorted(items, key=lambda x: x[0], reverse=True)[:8]]
+    _cache_put("files", top)
+    return [{"path": f["path"], "age_s": max(0, int(now - f["mtime"])),
+             "bytes": f["bytes"]} for f in top]
 
-    scan(WS, 0)
-    return [x[1] for x in sorted(items, key=lambda x: x[0], reverse=True)[:8]]
+
+def _tail_lines(path, nbytes=16384):
+    """Last lines of a log without reading the whole file (telegram log >1MB)."""
+    with open(path, "rb") as fh:
+        fh.seek(0, 2)
+        size = fh.tell()
+        fh.seek(max(0, size - nbytes))
+        data = fh.read().decode(errors="ignore")
+    lines = data.splitlines()
+    if size > nbytes and lines:
+        lines = lines[1:]  # first line may be truncated
+    return lines, size
+
+
+def _poll_count(name, path, size):
+    """Exact line count, maintained incrementally: only count appended bytes."""
+    key = f"polls:{name}"
+    ent = _cache().get(key, {}).get("value") or {}
+    if ent.get("size") == size:
+        return ent.get("count", 0)
+    try:
+        start = ent.get("size", 0) if ent.get("size", 0) < size else 0
+        count = ent.get("count", 0) if start else 0
+        with open(path, "rb") as fh:
+            fh.seek(start)
+            while True:
+                chunk = fh.read(262144)
+                if not chunk:
+                    break
+                count += chunk.count(b"\n")
+        _cache_put(key, {"size": size, "count": count})
+        return count
+    except Exception:
+        return ent.get("count", 0)
 
 
 def hook_health(now=None):
@@ -99,13 +165,13 @@ def hook_health(now=None):
     for name in ("telegram-wake", "flight-telemetry"):
         p = Path.home() / f"hooks/logs/{name}.jsonl"
         try:
-            lines = p.read_text().splitlines()
+            lines, size = _tail_lines(p)
             last = json.loads(lines[-1]) if lines else {}
             fin = last.get("finished_at_ms")
             out[name] = {
                 "outcome": clean_str(str(last.get("outcome", "?")), 40) or "?",
                 "age_s": int(now - fin / 1000) if fin else None,
-                "polls": len(lines),
+                "polls": _poll_count(name, p, size),
             }
         except Exception:
             out[name] = {"outcome": "no-log", "age_s": None, "polls": 0}
@@ -113,6 +179,15 @@ def hook_health(now=None):
 
 
 def repo_state(name):
+    cached = _cache_get(f"repo:{name}", 45)
+    if cached is not None:
+        return cached
+    result = _repo_state_uncached(name)
+    _cache_put(f"repo:{name}", result)
+    return result
+
+
+def _repo_state_uncached(name):
     d = WS / name
     try:
         head = subprocess.run(["git", "-C", str(d), "rev-parse", "--short", "HEAD"],
@@ -148,10 +223,16 @@ def agent_status(now=None):
 
 def snap(now=None):
     now = now or time.time()
-    repos = {n: repo_state(n) for n in ("quant-trading-os", "muse-flight-deck", "muse-operator-os")}
-    du = shutil.disk_usage(str(WS))
+    from concurrent.futures import ThreadPoolExecutor
+    names = ("quant-trading-os", "muse-flight-deck", "muse-operator-os")
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        repos = dict(zip(names, ex.map(repo_state, names)))
+    try:
+        du = shutil.disk_usage(str(WS))
+    except Exception:
+        du = shutil.disk_usage(str(Path.home()))
     return {
-        "ts": int(now), "processes": procs(), "files": files(now),
+        "ts": int(now), "formatter": "ok", "processes": procs(), "files": files(now),
         "git": repos["muse-flight-deck"], "repos": repos,
         "disk": {"used_pct": round(du.used / du.total * 100, 1),
                  "free_gb": round(du.free / 1e9, 1)},

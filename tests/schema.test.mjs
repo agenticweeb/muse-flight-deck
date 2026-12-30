@@ -58,3 +58,11 @@ test("progressSig ignores cpu churn, catches step change", () => {
   assert.equal(progressSig(a), progressSig(b));
   assert.notEqual(progressSig(a), progressSig(c));
 });
+
+test("formatter failure is its own state, distinct from NO_DATA", () => {
+  const t = sanitizeTick({ ts: 1, formatter: "failed" });
+  assert.equal(t.formatter, "failed");
+  assert.equal(deriveState(t, NOW, NOW), "FORMATTER_FAILED");
+  assert.equal(sanitizeTick({ formatter: "junk" }).formatter, "");
+  assert.equal(deriveState(base({}), NOW, NOW), "NO_DATA");
+});
