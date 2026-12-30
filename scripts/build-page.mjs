@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const html = readFileSync(join(root, "src/page.html"), "utf8");
 if (!html.includes("__NONCE__")) throw new Error("page.html missing __NONCE__ placeholder");
-if (/style="/.test(html)) throw new Error("inline style attribute breaks nonce CSP");
+if (/style=["']/.test(html)) throw new Error("inline style attribute breaks nonce CSP");
 writeFileSync(join(root, "public/index.html"), html);
 writeFileSync(
   join(root, "src/page.generated.ts"),

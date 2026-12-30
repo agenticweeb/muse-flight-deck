@@ -9,7 +9,7 @@
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--tx);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;margin:0;font-size:14px;line-height:1.45}
 .top{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line)}
-header{display:flex;gap:8px 12px;align-items:center;padding:6px 14px;flex-wrap:wrap;min-height:44px}
+header{display:flex;align-items:center;padding:6px 14px;flex-wrap:wrap;min-height:44px}header>*{margin:2px 12px 2px 0}
 .pill{padding:3px 12px;border-radius:999px;background:#4b5563;color:#fff;font-weight:700;letter-spacing:.02em;border:1px solid rgba(255,255,255,.25)}
 .pill.ACTIVE{background:var(--grn);color:#04150e}
 .pill.WAITING{background:var(--amb);color:#1a1200}
@@ -20,7 +20,7 @@ header{display:flex;gap:8px 12px;align-items:center;padding:6px 14px;flex-wrap:w
 .hero{padding:14px 14px 4px;max-width:1200px;margin:0 auto}
 .hero h1{font-size:22px;margin:2px 0 4px;line-height:1.25}
 .big{font-size:16px}.muted{color:var(--mut)}.small{font-size:12px}
-.trust{display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:8px;color:var(--mut);font-size:12px}
+.trust{margin-top:8px;color:var(--mut);font-size:12px;line-height:1.9}.trust>span{margin-right:16px;white-space:nowrap}
 .trust b{color:var(--tx);font-weight:600}
 .trust .warn{color:var(--amb);font-weight:700}
 .trust .bad{color:var(--red);font-weight:700}
@@ -35,6 +35,9 @@ table{border-collapse:collapse;font-size:13px;width:100%;table-layout:fixed}
 caption{text-align:left;color:var(--mut);font-size:12px;padding-bottom:6px}
 td,th{padding:4px 8px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 th{color:var(--mut);font-weight:600}
+#proc col:nth-child(1){width:11%}#proc col:nth-child(2){width:20%}#proc col:nth-child(3){width:27%}
+#proc col:nth-child(4){width:11%}#proc col:nth-child(5){width:11%}#proc col:nth-child(6){width:20%}
+#files col:nth-child(1){width:62%}#files col:nth-child(2){width:18%}#files col:nth-child(3){width:20%}
 h3{margin:0 0 10px;font-size:14px}
 pre{white-space:pre-wrap;word-break:break-word;margin:0;max-height:320px;overflow:auto}
 button{background:#1e2530;color:var(--tx);border:1px solid #3a4452;padding:8px 14px;border-radius:8px;font:inherit;cursor:pointer;min-height:44px}
@@ -48,7 +51,7 @@ label{font-size:12px;color:var(--mut);display:grid;gap:4px}
 #pairerr{color:var(--red);font-weight:700;margin-top:8px}
 #pairerr:empty{display:none}
 #ws.live{color:var(--grn)}#ws.off{color:var(--red)}#ws.auth{color:var(--amb)}
-.ghrow{display:flex;gap:8px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)}
+.ghrow{padding:6px 0;border-bottom:1px solid var(--line);line-height:1.7}.ghrow>*{margin-right:10px}
 .ghrow:last-child{border-bottom:0}
 .stalebadge{color:var(--amb);font-weight:700}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -210,9 +213,9 @@ function renderSpark(){
 }
 function renderPanels(tick){
  const a=obj(tick.agent);
- $("proc").innerHTML="<caption>Top processes by CPU</caption><tr><th scope='col'>PID</th><th scope='col'>COMM</th><th scope='col'>SCRIPT</th><th scope='col'>CPU%</th><th scope='col'>MEM%</th><th scope='col'>RUNNING</th></tr>"
+ $("proc").innerHTML="<caption>Top processes by CPU</caption><colgroup><col><col><col><col><col><col></colgroup><tr><th scope='col'>PID</th><th scope='col'>COMM</th><th scope='col'>SCRIPT</th><th scope='col'>CPU%</th><th scope='col'>MEM%</th><th scope='col'>RUNNING</th></tr>"
   +arr(tick.processes).map(p=>{p=obj(p);return "<tr><td>"+esc(p.pid)+"</td><td title='"+esc(p.comm)+"'>"+esc(truncMid(p.comm,18))+"</td><td title='"+esc(p.script||"")+"'>"+esc(truncMid(p.script||"",18))+"</td><td>"+esc((Number(p.pcpu)||0).toFixed(1))+"</td><td>"+esc((Number(p.pmem)||0).toFixed(1))+"</td><td>"+esc(humanEtime(p.etime))+"</td></tr>"}).join("");
- $("files").innerHTML="<caption>Recently changed files</caption><tr><th scope='col'>PATH</th><th scope='col'>AGE</th><th scope='col'>SIZE</th></tr>"
+ $("files").innerHTML="<caption>Recently changed files</caption><colgroup><col><col><col></colgroup><tr><th scope='col'>PATH</th><th scope='col'>AGE</th><th scope='col'>SIZE</th></tr>"
   +arr(tick.files).map(f=>{f=obj(f);return "<tr><td title='"+esc(f.path)+"'>"+esc(truncMid(f.path,44))+"</td><td>"+esc(humanDur(f.age_s||0))+"</td><td>"+esc(humanBytes(f.bytes))+"</td></tr>"}).join("");
  const hookLines=Object.entries(obj(tick.hooks)).map(([k,v])=>{v=obj(v);return k+": "+(v.outcome||"?")+" · "+(v.age_s==null?"—":humanDur(v.age_s)+" ago")+" · "+(v.polls??0)+" polls"});
  const repoLines=Object.entries(obj(tick.repos)).map(([k,v])=>{v=obj(v);return k+": "+(v.head||"no-git")+" dirty "+(v.dirty??"—")});
