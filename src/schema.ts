@@ -54,7 +54,7 @@ export function sanitizeTick(raw: unknown): Tick {
     return {
       pid: num(q.pid, 0, 4194304) ?? 0, pcpu: num(q.pcpu, 0, 10000) ?? 0,
       pmem: num(q.pmem, 0, 100) ?? 0, etime: str(q.etime, 20), state: str(q.state, 4),
-      comm: str(q.comm, 40), script: str(q.script, 40),
+      comm: str(q.comm, 40), script: str(q.script, 40) || str(q.comm, 40),
     };
   }).filter((p) => p.comm && !isNoiseProcess(p.comm));
   const files = (Array.isArray(b.files) ? b.files : []).slice(0, 12).map((f) => {
