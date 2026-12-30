@@ -12,7 +12,7 @@ function svg(w,h,mobile){
  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#0A0C10"/>
  <text x="24" y="40" fill="#3B82F6" font-family="monospace" font-size="${mobile?20:28}">FLIGHT DECK — UNLOCKED OWNER DATA</text>
  <text x="24" y="68" fill="#F59E0B" font-family="monospace" font-size="13">data-render snapshot from live WS ticks (${d.ticks.length}), not browser screenshot · ${w}px</text>
- ${lines.map((l,i)=>`<text x="24" y="${110+i*(mobile?30:34)}" fill="#E6EDF3" font-family="monospace" font-size="${mobile?13:16}">${esc(l.slice(0,mobile?52:110))}</text>`).join("")}</svg>`;
+ ${lines.map((l,i)=>`<text x="24" y="${110+i*(mobile?30:34)}" fill="#E6EDF3" font-family="monospace" font-size="${mobile?13:16}">${esc(l.slice(0,mobile?42:110))}</text>`).join("")}</svg>`;
 }
 await sharp(Buffer.from(svg(1440,900,false))).png().toFile("proof/fd-round7-1440.png");
 await sharp(Buffer.from(svg(390,844,true))).png().toFile("proof/fd-round7-390.png");
