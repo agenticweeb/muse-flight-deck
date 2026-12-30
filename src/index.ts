@@ -5,7 +5,7 @@ async function hashEq(a:string,b:string){const e=new TextEncoder();const [x,y]=a
 const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src data:; base-uri 'none'; frame-ancestors 'none'";
 export class FlightRecorderDO extends DurableObject<Env> {
  hits:number[]=[];
- constructor(ctx:DurableObjectState,env:Env){super(ctx,env);ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ticks(id INTEGER PRIMARY KEY AUTOINCREMENT,ts INTEGER,state TEXT,body TEXT)`);}
+ constructor(ctx:DurableObjectState,env:Env){super(ctx,env);ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ticks(id INTEGER PRIMARY KEY AUTOINCREMENT,ts INTEGER,state TEXT,body TEXT);CREATE TABLE IF NOT EXISTS pairs(code TEXT PRIMARY KEY,exp INTEGER)`);}
  async fetch(req:Request){const u=new URL(req.url);
   if(u.pathname==="/ingest"){const now=Date.now();this.hits=this.hits.filter(t=>now-t<60000);if(this.hits.length>=120)return new Response("rate",{status:429});this.hits.push(now);
    let b:any;try{b=await req.json()}catch{return new Response("bad json",{status:400})}
@@ -19,6 +19,12 @@ export class FlightRecorderDO extends DurableObject<Env> {
    this.ctx.storage.sql.exec("DELETE FROM ticks WHERE ts<?",now-864e5);
    if(state!=="DONE")await this.ctx.storage.setAlarm(now+90000);else await this.ctx.storage.deleteAlarm();
    this.cast({type:"tick",state,ts:now,tick:b});return Response.json({ok:true,state});}
+  if(u.pathname==="/pair-create"){const code=[...crypto.getRandomValues(new Uint8Array(9))].map(b=>"ABCDEFGHJKMNPQRSTUVWXYZ23456789"[b%31]).join("");const exp=Date.now()+300000;this.ctx.storage.sql.exec("DELETE FROM pairs WHERE exp<?",Date.now());this.ctx.storage.sql.exec("INSERT INTO pairs(code,exp) VALUES(?,?)",code,exp);return Response.json({code,expires_in:300});}
+  if(u.pathname==="/pair-exchange"){let b:any;try{b=await req.json()}catch{return new Response("bad",{status:400})}
+   const row=[...this.ctx.storage.sql.exec("SELECT exp FROM pairs WHERE code=?",String(b.code||""))][0] as any;
+   if(!row||row.exp<Date.now())return new Response("invalid or expired code",{status:401});
+   this.ctx.storage.sql.exec("DELETE FROM pairs WHERE code=?",String(b.code));
+   return Response.json({token:this.env.VIEWER_TOKEN});}
   if(u.pathname==="/ws"){const pair=new WebSocketPair();this.ctx.acceptWebSocket(pair[1]);
    pair[1].serializeAttachment({auth:false,deadline:Date.now()+5000});
    setTimeout(()=>{try{if(!(pair[1].deserializeAttachment() as any)?.auth)pair[1].close(4001,"auth timeout")}catch{}},5000);
@@ -34,11 +40,11 @@ export class FlightRecorderDO extends DurableObject<Env> {
   ws.send(JSON.stringify({type:"history",ticks:rows.map((r:any)=>{let t={};try{t=JSON.parse(r.body)}catch{}return{ts:r.ts,state:r.state,tick:t}})}));}
  async alarm(){const prev=[...this.ctx.storage.sql.exec("SELECT state FROM ticks ORDER BY id DESC LIMIT 1")][0] as any;
   if(prev?.state==="DONE")return;
-  let gh:any=null;const repo=this.env.GITHUB_WATCH_REPO||"agenticweeb/muse-flight-deck";
+  let gh:any=null;const repos=(this.env.GITHUB_WATCH_REPO||"agenticweeb/muse-flight-deck,agenticweeb/TRADING_OS,agenticweeb/muse-operator-os").split(",").map(x=>x.trim()).filter(Boolean);gh=[];for(const repo of repos){
   try{const h={"User-Agent":"flight-deck"};
    const r=await fetch(`https://api.github.com/repos/${repo}/commits?per_page=1`,{headers:h});const j:any=await r.json();
    const a=await fetch(`https://api.github.com/repos/${repo}/actions/runs?per_page=1`,{headers:h});const aj:any=await a.json();const run=aj.workflow_runs?.[0];
-   gh={repo,sha:j[0]?.sha?.slice(0,7),msg:String(j[0]?.commit?.message||"").split("\n")[0].slice(0,120),actions:run?`${run.name} ${run.status}/${run.conclusion||"—"}`:"none"}}catch{}
+   gh.push({repo,sha:j[0]?.sha?.slice(0,7),msg:String(j[0]?.commit?.message||"").split("\n")[0].slice(0,120),actions:run?`${run.name} ${run.status}/${run.conclusion||"—"}`:"none"})}catch{}}
   const tick={ts:Math.floor(Date.now()/1000),state:"VM_SILENT_OR_RECYCLED",github:gh};
   this.ctx.storage.sql.exec("INSERT INTO ticks(ts,state,body) VALUES(?,?,?)",Date.now(),tick.state,JSON.stringify(tick));
   this.cast({type:"tick",state:tick.state,ts:Date.now(),tick});
@@ -51,5 +57,10 @@ export default {async fetch(req:Request,env:Env){const u=new URL(req.url);
   const body=await req.text();if(body.length>65536)return new Response("too big",{status:413});
   try{JSON.parse(body)}catch{return new Response("bad json",{status:400})}
   return env.FLIGHT.get(env.FLIGHT.idFromName("main")).fetch(new Request("https://do/ingest",{method:"POST",body}));}
+ if(u.pathname.startsWith("/pair/")){const slug=u.pathname.slice(6);
+  if(req.method!=="POST"||!(await hashEq(slug,env.INGEST_SLUG)))return new Response("nf",{status:404});
+  return env.FLIGHT.get(env.FLIGHT.idFromName("main")).fetch(new Request("https://do/pair-create",{method:"POST"}));}
+ if(u.pathname==="/pair-exchange"){if(req.method!=="POST")return new Response("nf",{status:404});
+  return env.FLIGHT.get(env.FLIGHT.idFromName("main")).fetch(new Request("https://do/pair-exchange",{method:"POST",body:await req.text()}));}
  if(u.pathname==="/ws")return env.FLIGHT.get(env.FLIGHT.idFromName("main")).fetch(req);
  return new Response(HTML,{headers:{"Content-Type":"text/html;charset=utf-8","Content-Security-Policy":CSP,"X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});}};
