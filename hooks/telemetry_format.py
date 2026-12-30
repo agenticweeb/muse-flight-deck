@@ -103,7 +103,7 @@ def procs(raw=None):
             pid, pcpu, pmem = int(p[0]), float(p[1]), float(p[2])
         except ValueError:
             continue
-        script = script_of(pid) if raw is None else ""
+        script = (script_of(pid) if raw is None else "") or comm
         key = (comm, script)
         g = groups.get(key)
         if g is None:
@@ -121,7 +121,7 @@ def procs(raw=None):
         n = r.pop("_n")
         if n > 1:
             r["script"] = (f"{r['script']} x{n}" if r["script"]
-                           else f"x{n} procs")[:40]
+                           else r["script"])[:40]
     return rows
 
 
