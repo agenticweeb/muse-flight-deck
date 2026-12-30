@@ -42,7 +42,7 @@ const post = async (path, body) => {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return { status: r.status, json: await r.json().catch(() => ({})) };
+  return { status: r.status, headers: r.headers, json: await r.json().catch(() => ({})) };
 };
 const tick = (agent, extra = {}) => post(`/ping/${INGEST}`, {
   ts: Math.floor(Date.now() / 1000), formatter: "ok", agent,
@@ -143,10 +143,15 @@ try {
   assert.ok(ex.json.token && ex.json.expires_at > Date.now());
   ok("pair mint invalidates prior code; exchange mints session");
 
-  // Mint cap: 2 used, 3 more pass, 6th in window is capped.
-  for (let i = 0; i < 3; i++) assert.equal((await post(`/pair/${ADMIN}`)).status, 200);
-  assert.equal((await post(`/pair/${ADMIN}`)).status, 429);
-  ok("pair mint capped at 5 per 10min");
+  // Owner bypass: admin-authenticated mint never rate-limits the owner.
+  for (let i = 0; i < 7; i++) assert.equal((await post(`/pair/${ADMIN}`)).status, 200);
+  ok("pair mint owner bypass (7 mints, no 429)");
+  // Invalid exchanges rate-limit with Retry-After.
+  let last;
+  for (let i = 0; i < 35; i++) last = await post("/pair-exchange", { code: "BOGUSXXXXXXX" });
+  assert.equal(last.status, 429);
+  assert.ok(Number(last.headers.get("retry-after")) > 0, "Retry-After header");
+  ok("exchange 429 carries Retry-After");
 
   // WebSocket: auth, replay + meta, live tick broadcast, revoke closes socket.
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
