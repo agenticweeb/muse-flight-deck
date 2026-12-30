@@ -21,7 +21,7 @@ header{display:flex;align-items:center;padding:6px 14px;flex-wrap:wrap;min-heigh
 .hero h1{font-size:30px;letter-spacing:-.02em;margin:2px 0 4px;line-height:1.25}
 .big{font-size:16px}.muted{color:var(--mut)}.small{font-size:12px}
 .trust{margin-top:8px;color:var(--mut);font-size:12px;line-height:1.9}
-.trust>span{display:inline-block;margin-right:18px;white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+.trust>span{display:inline-block;margin-right:14px;padding-left:14px;border-left:1px dotted #3a4452;white-space:normal;overflow-wrap:anywhere;vertical-align:top}.trust>span:first-child{border-left:0;padding-left:0}
 .trust b{color:var(--tx);font-weight:600}
 .trust .warn{color:var(--amb);font-weight:700}
 .trust .bad{color:var(--red);font-weight:700}
@@ -39,10 +39,11 @@ th{color:var(--mut);font-weight:600}
 #proc col:nth-child(1){width:11%}#proc col:nth-child(2){width:20%}#proc col:nth-child(3){width:27%}
 #proc col:nth-child(4){width:11%}#proc col:nth-child(5){width:11%}#proc col:nth-child(6){width:20%}
 #files col:nth-child(1){width:62%}#files col:nth-child(2){width:18%}#files col:nth-child(3){width:20%}
-h2{margin:0 0 10px;font-size:14px}
+h2{margin:0 0 10px;padding-bottom:6px;border-bottom:1px dotted #3a4452;font-size:14px}
 pre{white-space:pre-wrap;word-break:break-word;margin:0;max-height:320px;overflow:auto}
 button{background:#1e2530;color:var(--tx);border:1px solid #3a4452;padding:8px 14px;border-radius:8px;font:inherit;cursor:pointer;min-height:44px}
 button:hover{border-color:#55637a}
+#cilink{color:var(--blu);text-decoration:none;border:1px solid #3a4452;padding:8px 14px;border-radius:8px;min-height:44px;display:inline-flex;align-items:center}#cilink:hover{text-decoration:underline}
 button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--blu);outline-offset:2px}
 button:disabled{opacity:.55;cursor:wait}
 input{background:var(--bg);color:var(--tx);border:1px solid #3a4452;padding:8px;border-radius:8px;font:inherit;min-height:44px}
@@ -52,7 +53,7 @@ label{font-size:12px;color:var(--mut);display:grid;gap:4px}
 #pairerr{color:var(--red);font-weight:700;margin-top:8px}
 #pairerr:empty{display:none}
 #ws.live{color:var(--grn)}#ws.off{color:var(--red)}#ws.auth{color:var(--amb)}
-.ghrow{display:block;padding:10px 0;border-bottom:1px solid var(--line);line-height:1.55;overflow-wrap:anywhere}.ghrow>*{display:block;margin:2px 0}
+.ghrow{display:block;padding:10px 0;border-bottom:1px dotted #3a4452;line-height:1.55;overflow-wrap:anywhere}.ghrow>*{display:block;margin:2px 0}
 .ghrow:last-child{border-bottom:0}
 .stalebadge{color:var(--amb);font-weight:700}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -79,6 +80,7 @@ td[tabindex]:focus-visible,.tap:focus-visible{outline:2px solid var(--blu);outli
 <span id="run">run —</span><span id="elapsed">elapsed —</span>
 <span id="last">last tick —</span><span id="ws" class="off" title="WebSocket connection">● offline</span>
 <button id="reconnect" type="button" class="hidebtn">Reconnect now</button>
+<a id="cilink" href="https://github.com/agenticweeb/muse-flight-deck/actions" target="_blank" rel="noopener noreferrer">CI</a>
 <button id="diag" type="button">Copy diagnostics</button>
 <button id="lock" type="button">Unlock</button>
 </header>
@@ -259,7 +261,7 @@ function renderGithub(gh){
    if(!msg.classList.contains("expanded"))set(".msg",truncMid(g.msg||"",60));
    msg.dataset.full=g.msg||"";
    if(msg.classList.contains("expanded"))set(".msg",g.msg||"");
-   const why=[g.stale?"stale":"",g.reason||(!g.ok?"cause: unreachable":""),g.action||""]
+   const why=[g.stale?"stale":"",g.reason||(!g.ok?"cause: private or missing repo — public API cannot read it":""),g.action||""]
     .filter(Boolean).join(" · ");
    set(".why",why?"— "+why:"");
   });
