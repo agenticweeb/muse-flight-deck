@@ -2,7 +2,7 @@ import test from "node:test";import assert from "node:assert";import {readFileSy
 const html=readFileSync(new URL("../src/page.html",import.meta.url),"utf8");
 test("tick strings never reach innerHTML unescaped",()=>{
  const assigns=[...html.matchAll(/\.innerHTML\s*=\s*([^;\n]+)/g)].map(m=>m[1]);
- assert.ok(assigns.length>0);
+ assert.equal(assigns.length,0,"zero innerHTML sinks");
  for(const a of assigns) assert.ok(!/(tick|p\.|f\.|g\.|msg|path|comm|script)/.test(a)||a.includes("esc("),a);
  assert.match(html,/const esc=s=>/);assert.match(html,/textContent=want/);
 });
