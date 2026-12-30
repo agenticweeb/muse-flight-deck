@@ -18,7 +18,7 @@ header{display:flex;align-items:center;padding:6px 14px;flex-wrap:wrap;min-heigh
 .pill.DONE{background:#2563eb;color:#fff}
 .pill.LOCKED,.pill.NO_DATA,.pill.NO_RUN,.pill.AUTHENTICATING{background:#4b5563;color:#fff}
 .hero{padding:14px 14px 4px;max-width:1200px;margin:0 auto}
-.hero h1{font-size:22px;margin:2px 0 4px;line-height:1.25}
+.hero h1{font-size:30px;letter-spacing:-.02em;margin:2px 0 4px;line-height:1.25}
 .big{font-size:16px}.muted{color:var(--mut)}.small{font-size:12px}
 .trust{margin-top:8px;color:var(--mut);font-size:12px;line-height:1.9}
 .trust>span{display:inline-block;margin-right:18px;white-space:normal;overflow-wrap:anywhere;vertical-align:top}
@@ -28,13 +28,13 @@ header{display:flex;align-items:center;padding:6px 14px;flex-wrap:wrap;min-heigh
 .trust .ok{color:var(--grn);font-weight:700}
 #stale{display:none;background:#7f1d1d;color:#fff;padding:10px 14px;font-weight:700}
 #stale.on{display:block}
-main{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px;max-width:1200px;margin:0 auto}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:12px;max-width:1200px;margin:0 auto}
 main.hide{display:none}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;overflow:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;overflow:hidden;min-width:0}
 .stack{display:grid;gap:12px;align-content:start}
 table{border-collapse:collapse;font-size:13px;width:100%;table-layout:fixed}
 caption{text-align:left;color:var(--mut);font-size:12px;padding-bottom:6px}
-td,th{padding:4px 8px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+td,th{padding:5px 6px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 th{color:var(--mut);font-weight:600}
 #proc col:nth-child(1){width:11%}#proc col:nth-child(2){width:20%}#proc col:nth-child(3){width:27%}
 #proc col:nth-child(4){width:11%}#proc col:nth-child(5){width:11%}#proc col:nth-child(6){width:20%}
@@ -52,7 +52,7 @@ label{font-size:12px;color:var(--mut);display:grid;gap:4px}
 #pairerr{color:var(--red);font-weight:700;margin-top:8px}
 #pairerr:empty{display:none}
 #ws.live{color:var(--grn)}#ws.off{color:var(--red)}#ws.auth{color:var(--amb)}
-.ghrow{padding:6px 0;border-bottom:1px solid var(--line);line-height:1.9}.ghrow>*{margin-right:10px}
+.ghrow{display:block;padding:10px 0;border-bottom:1px solid var(--line);line-height:1.55;overflow-wrap:anywhere}.ghrow>*{display:block;margin:2px 0}
 .ghrow:last-child{border-bottom:0}
 .stalebadge{color:var(--amb);font-weight:700}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -64,7 +64,11 @@ td[tabindex]:focus-visible,.tap:focus-visible{outline:2px solid var(--blu);outli
 #lock.confirm{background:#7f1d1d;color:#fff;border-color:var(--red);font-weight:700}
 #history{display:none}#history.on{display:block}
 .hidebtn{display:none!important}
-@media(max-width:700px){main{grid-template-columns:1fr}.hero h1{font-size:19px}header{gap:6px 8px}.trust>span{margin-right:12px}}
+@media(max-width:700px){main{grid-template-columns:1fr}.hero h1{font-size:24px}header{gap:6px 8px}.trust>span{margin-right:12px}
+#proc thead{display:none}#proc,#proc tbody,#proc tr,#proc td{display:block;width:100%}
+#proc tr{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 8px;background:rgba(255,255,255,.02)}
+#proc td{display:flex;justify-content:space-between;gap:16px;padding:3px 0;white-space:normal;overflow-wrap:anywhere}
+#proc td::before{content:attr(data-label);color:var(--mut);font-size:11px;letter-spacing:.06em}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head>
 <body>
@@ -82,7 +86,7 @@ td[tabindex]:focus-visible,.tap:focus-visible{outline:2px solid var(--blu);outli
 <section class="hero" aria-labelledby="hero">
 <h1 id="hero">Locked. Pair this device to watch the run.</h1>
 <div class="big" id="sub">Open the pair link Muse sent you, or enter a pair code below.</div>
-<div class="muted small" id="meta">heartbeat 20s · stale at 75s · silence alarm at 150s</div>
+<div id="plain" class="big"></div><div class="muted small" id="meta">heartbeat 20s · stale at 75s · silence alarm at 150s</div>
 <div id="alertwarn" role="alert"></div>
 <div class="trust" id="trust" aria-label="Trust and freshness"></div>
 <div id="pairbox">
@@ -152,7 +156,7 @@ function heroFor(state,tick){
    "The watchdog fired and alerted. Panels keep the last known tick; check GitHub for the last pushed work."];
   case "DONE":return["Run finished.",step?("Final step: "+step):"The agent marked this run done."];
   case "DISCONNECTED":return["Connection lost. Showing the last known state.","This view may be stale. Reconnecting automatically; do not trust the state above until it says live."];
-  case "ACTIVE":return[step?("Working: "+step):"Agent is working.","Phase "+(a.phase||"—")+" · "+arr(tick.processes).length+" processes tracked."];
+  case "ACTIVE":return["What: "+(step||"agent working"),"Why: phase "+(a.phase||"—")+" · Next: watch timeline/files change · Blocked: "+(a.waiting_on||"nothing")+" · "+arr(tick.processes).length+" processes tracked."];
   default:return[state.replaceAll("_"," "),step||""];
  }}
 function pushLog(tsMs,text){
@@ -343,7 +347,7 @@ function renderSpark(){
 }
 function buildTable(table,caption,cols,heads){
  if(table.dataset.built==="1")return;
- table.dataset.built="1";
+ table.dataset.built="1";table.dataset.heads=heads.join("|");
  table.innerHTML="<caption>"+caption+"</caption><colgroup>"
   +Array.from({length:cols},()=>"<col>").join("")+"</colgroup><thead><tr>"
   +heads.map(h=>"<th scope='col'>"+h+"</th>").join("")+"</tr></thead><tbody></tbody>";
@@ -370,7 +374,7 @@ function renderRows(table,rows){
    r.cells.forEach(()=>tr.appendChild(document.createElement("td")));
    tbody.appendChild(tr)}
   if(tbody.children[idx]!==tr)tbody.insertBefore(tr,tbody.children[idx]||null);
-  r.cells.forEach((c,i)=>setCell(tr.children[i],c[0],c[1]));
+  r.cells.forEach((c,i)=>{tr.children[i].dataset.label=(table.dataset.heads||"").split("|")[i]||"";setCell(tr.children[i],c[0],c[1])});
  });
  [...tbody.children].forEach(tr=>{if(!seen.has(tr.dataset.k))tr.remove()});
 }
@@ -486,7 +490,7 @@ function showLocked(msg){
 }
 function connect(){
  if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;
- const tok=localStorage.getItem("fd_token");
+ const tok=sessionStorage.getItem("fd_token");
  if(!tok){showLocked();return}
  const reconnecting=authState==="RECONNECTING";
  authState="AUTHENTICATING";
@@ -532,7 +536,7 @@ function connect(){
   const dead={4001:"Session not recognized (bad auth). Ask Muse for a fresh pair link, or enter a new pair code below.",
    4002:"Session expired. Ask Muse for a fresh pair link, or enter a new pair code below.",
    4003:"Session revoked. Pair this device again to watch."};
-  if(dead[e.code]){localStorage.removeItem("fd_token");session=null;$("reconnect").className="hidebtn";showLocked(dead[e.code]);return}
+  if(dead[e.code]){sessionStorage.removeItem("fd_token");session=null;$("reconnect").className="hidebtn";showLocked(dead[e.code]);return}
   if(e.code===4004){/* auth timeout: token may still be valid, retry below */}
   if(authState==="LOCKED")return;
   // Demote immediately: a green ACTIVE pill on a dead socket is a lie.
@@ -552,7 +556,7 @@ function exchange(code,fromManual){
  authState="AUTHENTICATING";setPill("AUTHENTICATING");
  fetch("/pair-exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})})
   .then(r=>r.ok?r.json():r.json().catch(()=>({})).then(d=>Promise.reject(new Error(d.error||("HTTP "+r.status)))))
-  .then(d=>{if(!d.token)throw new Error("no token in reply");localStorage.setItem("fd_token",d.token);$("code").value="";connect()})
+  .then(d=>{if(!d.token)throw new Error("no token in reply");sessionStorage.setItem("fd_token",d.token);$("code").value="";connect()})
   .catch(err=>{
    showLocked();
    $("pairerr").textContent="Pairing failed: "+err.message+". Codes are single-use and expire in 5 minutes — check the code and retry, or ask Muse for a fresh link.";
@@ -580,7 +584,7 @@ $("codebtn").onclick=()=>{
 $("code").addEventListener("keydown",e=>{if(e.key==="Enter")$("codebtn").click()});
 let lockArmedUntil=0,lockArmTimer=null;
 $("lock").onclick=async()=>{
- const tok=localStorage.getItem("fd_token");
+ const tok=sessionStorage.getItem("fd_token");
  if(!tok){$("code").focus();return}
  // Confirm step: one stray tap must not revoke the only paired device.
  if(Date.now()>lockArmedUntil){
@@ -605,7 +609,7 @@ $("lock").onclick=async()=>{
    new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),5000))]);
   revoked=r.ok;
  }catch(e){revoked=false}
- localStorage.removeItem("fd_token");session=null;
+ sessionStorage.removeItem("fd_token");session=null;
  if(ws){try{ws.close()}catch(e){}ws=null}
  $("lock").disabled=false;
  showLocked(revoked
