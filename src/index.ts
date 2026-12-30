@@ -4,7 +4,10 @@ const eq=(a:string,b:string)=>{let d=a.length^b.length;for(let i=0;i<Math.max(a.
 export class FlightRecorderDO extends DurableObject<Env> {
  constructor(ctx:DurableObjectState,env:Env){super(ctx,env);ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ticks(id INTEGER PRIMARY KEY AUTOINCREMENT,ts INTEGER,state TEXT,body TEXT)`);}
  async fetch(req:Request){const u=new URL(req.url);
-  if(u.pathname==="/ingest"){const b:any=await req.json();const state=b.agent?.waiting_on?"WAITING":b.agent?.state==="DONE"?"DONE":"ACTIVE";
+  if(u.pathname==="/ingest"){const b:any=await req.json();const prev=[...this.ctx.storage.sql.exec("SELECT ts,body FROM ticks ORDER BY id DESC LIMIT 1")][0] as any;
+   const sig=(x:any)=>JSON.stringify([x?.files?.map((f:any)=>f.path),x?.processes?.map((q:any)=>q.pid),x?.agent?.step]);
+   const stalled=prev&&Date.now()-prev.ts>50000&&sig(JSON.parse(prev.body))===sig(b)&&b.agent?.state!=="DONE";
+   const state=b.agent?.state==="STALL_SUSPECTED"||stalled?"STALL_SUSPECTED":b.agent?.waiting_on?"WAITING":b.agent?.state==="DONE"?"DONE":"ACTIVE";
    this.ctx.storage.sql.exec("INSERT INTO ticks(ts,state,body) VALUES(?,?,?)",Date.now(),state,JSON.stringify(b));
    this.ctx.storage.sql.exec("DELETE FROM ticks WHERE ts<?",Date.now()-864e5);
    await this.ctx.storage.setAlarm(Date.now()+90000);this.cast({type:"tick",state,tick:b});return Response.json({ok:true,state});}
