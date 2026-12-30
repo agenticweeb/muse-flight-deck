@@ -131,10 +131,16 @@ export async function fetchGithub(
       if (prev && prev.ok) return { ...prev, stale: true,
         reason: `cause: refresh failed (${reason}); last good row shown`,
         action: "action: wait for the next 2min refresh; if it persists, open the repo on GitHub" };
-      return { repo, sha: "", msg: "", actions: "unreachable", ok: false,
+      const priv = /HTTP 404/.test(reason);
+      return { repo, sha: "", msg: "", ok: false,
+        actions: priv ? "private — no public CI" : "unreachable",
         fetched_at: null, commit_at: null,
-        reason: `cause: ${reason}; repo never fetched successfully`,
-        action: "action: check the repo name exists and GitHub is reachable; open the repo link",
+        reason: priv
+          ? "cause: private or missing repo — public GitHub API returns HTTP 404 without a token"
+          : `cause: ${reason}; repo never fetched successfully`,
+        action: priv
+          ? "action: open the repo link (signed in); to show CI here, make it public or remove it from GITHUB_WATCH_REPOS"
+          : "action: check the repo name exists and GitHub is reachable; open the repo link",
         repo_url: `https://github.com/${repo}`,
         commit_url: `https://github.com/${repo}`,
         actions_url: `https://github.com/${repo}/actions` };
