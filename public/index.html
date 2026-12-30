@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Flight Deck</title>
+<style>body{background:#0A0C10;color:#E6EDF3;font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;margin:0}header{height:64px;display:flex;gap:12px;align-items:center;padding:0 16px;border-bottom:1px solid #1E2530;flex-wrap:wrap}.pill{padding:4px 10px;border-radius:999px;background:#F59E0B;color:#000;font-weight:700}main{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px}.card{background:#11151C;border:1px solid #1E2530;border-radius:10px;padding:12px;overflow:auto}table{border-collapse:collapse;font-size:12px}td,th{padding:3px 8px;text-align:left}@media(max-width:700px){main{grid-template-columns:1fr}}button{background:#1E2530;color:#fff;border:0;padding:8px 12px;border-radius:8px}</style></head>
+<body><header><span class=pill id=state>WAITING</span><span id=run>run —</span><span id=elapsed>0s</span><span id=last>Last poll —</span><span id=ws>●</span><button id=lock>Unlock</button></header>
+<div class=card id=banner style="margin:12px">Phase — · GitHub —</div>
+<main><section class=card><h3>Timeline</h3><svg id=spark width="100%" height="60"></svg><pre id=log></pre></section>
+<section><div class=card><h3>Processes</h3><table id=proc></table></div><div class=card><h3>Hot files</h3><table id=files></table></div><div class=card><h3>Hook health</h3><pre id=hooks></pre></div></section></main>
+<script>
+let t0=Date.now(),last=0;setInterval(()=>{elapsed.textContent=Math.floor((Date.now()-t0)/1000)+"s";last&&(document.getElementById('last').textContent="Last poll "+Math.floor((Date.now()-last)/1000)+"s ago")},1000);
+const colors={ACTIVE:'#10B981',WAITING:'#F59E0B',STALL_SUSPECTED:'#F97316',VM_SILENT_OR_RECYCLED:'#EF4444',DONE:'#3B82F6'};
+function render(s,tick){state.textContent=s;state.style.background=colors[s]||'#F59E0B';last=Date.now();
+ run.textContent="run "+(tick.agent?.run_id||"—");banner.textContent="Phase "+(tick.agent?.phase||"—")+" · "+(tick.agent?.step||"")+" · GitHub "+(tick.github?.sha||"—");
+ log.textContent=(new Date(last).toLocaleTimeString()+" "+s+"\n")+log.textContent.slice(0,4000);
+ proc.innerHTML="<tr><th>PID<th>COMM<th>SCRIPT<th>CPU%<th>MEM%<th>ELAPSED"+(tick.processes||[]).map(p=>`<tr><td>${p.pid}<td>${p.comm}<td>${p.script||""}<td>${p.pcpu}<td>${p.pmem}<td>${p.etime}`).join("");
+ files.innerHTML="<tr><th>REL_PATH<th>AGE_S<th>BYTES<th>GIT"+(tick.files||[]).map(f=>`<tr><td>${f.path}<td>${f.age_s}<td>${f.bytes}<td>${tick.git?.head||""}`).join("");
+ hooks.textContent=JSON.stringify(tick.hooks||{},null,1);}
+function connect(){const tok=localStorage.getItem('fd_token');if(!tok)return;const w=new WebSocket(location.origin.replace('http','ws')+'/ws');
+ w.onopen=()=>{ws.style.color='#10B981';w.send(JSON.stringify({type:'auth',token:tok}))};
+ w.onmessage=e=>{const m=JSON.parse(e.data);if(m.type==='history')m.ticks.forEach(t=>render(t.state,t.tick));if(m.type==='tick')render(m.state,m.tick)};
+ w.onclose=e=>{ws.style.color='#EF4444';if(e.code===4001)localStorage.removeItem('fd_token')};}
+lock.onclick=()=>{if(localStorage.getItem('fd_token')){localStorage.removeItem('fd_token');lock.textContent='Unlock'}else{const t=prompt('Viewer token');if(t){localStorage.setItem('fd_token',t);lock.textContent='Lock';connect()}}};
+if(localStorage.getItem('fd_token')){lock.textContent='Lock';connect()}
+</script></body></html>
