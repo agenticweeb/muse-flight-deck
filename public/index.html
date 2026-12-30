@@ -157,9 +157,9 @@ function renderGithub(gh){
   const rows=arr(gh);
   if(!rows.length){$("github").textContent="No GitHub data yet.";return}
   $("github").innerHTML=rows.map(g=>{g=obj(g);const name=String(g.repo||"").split("/")[1]||g.repo||"?";
-   return '<div class="ghrow"><strong>'+esc(name)+'</strong><span>'+esc(g.sha||"—")+'</span><span>'+esc(g.actions||"—")+'</span>'
-    +(g.stale?'<span class="stalebadge" title="Refresh failed; showing last good data">stale</span>':"")
-    +'<span class="muted">'+esc(truncMid(g.msg||"",60))+"</span></div>"}).join("");
+   return '<div class="ghrow"><strong>'+esc(name)+'</strong> <span>'+esc(g.sha||"—")+'</span> · <span>'+esc(g.actions||"—")+'</span>'
+    +(g.stale?' · <span class="stalebadge" title="Refresh failed; showing last good data">stale</span>':"")
+    +' · <span class="muted">'+esc(truncMid(g.msg||"",60))+"</span></div>"}).join("");
  }catch(e){$("github").textContent="GitHub panel failed to render."}
 }
 function renderTrust(){
@@ -185,7 +185,7 @@ function renderTrust(){
  }
  if(Math.abs(skewMs)>2000)parts.push('<span class="warn">device clock skew '+(skewMs>0?"+":"")+Math.round(skewMs/1000)+"s vs server; ages use server time</span>");
  else if(meta)parts.push("<span>clock <b>ok</b> vs server</span>");
- $("trust").innerHTML=parts.join("");
+ $("trust").innerHTML=parts.join(" · ");
 }
 function applyMeta(m){
  if(!m||typeof m!=="object")return;
