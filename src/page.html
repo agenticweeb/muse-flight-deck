@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flight Deck</title>
+<style nonce="__NONCE__">
+:root{--bg:#0a0c10;--card:#11151c;--line:#1e2530;--tx:#e6edf3;--mut:#8b949e;--grn:#10b981;--amb:#f59e0b;--org:#f97316;--red:#ef4444;--blu:#3b82f6;--gry:#6b7280}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--tx);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;margin:0;font-size:14px;line-height:1.45}
+.top{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line)}
+header{display:flex;gap:10px;align-items:center;padding:8px 14px;flex-wrap:wrap}
+.pill{padding:4px 12px;border-radius:999px;background:var(--gry);color:#000;font-weight:700;letter-spacing:.02em}
+.pill.ACTIVE{background:var(--grn)}.pill.WAITING{background:var(--amb)}.pill.STALL_SUSPECTED,.pill.DEGRADED{background:var(--org)}
+.pill.VM_SILENT_OR_RECYCLED{background:var(--red);color:#fff}.pill.DONE{background:var(--blu);color:#fff}
+.pill.LOCKED,.pill.NO_DATA,.pill.NO_RUN,.pill.AUTHENTICATING{background:var(--gry);color:#fff}
+.hero{padding:10px 14px 14px}.hero h1{font-size:22px;margin:2px 0 4px;line-height:1.25}
+.big{font-size:16px}.muted{color:var(--mut)}.small{font-size:12px}
+#stale{display:none;background:#7f1d1d;color:#fff;padding:10px 14px;font-weight:700}
+#stale.on{display:block}
+main{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;overflow:auto}
+.stack{display:grid;gap:12px;align-content:start}
+table{border-collapse:collapse;font-size:13px;width:100%}td,th{padding:4px 8px;text-align:left;white-space:nowrap}
+th{color:var(--mut);font-weight:600}h3{margin:0 0 10px;font-size:14px}
+pre{white-space:pre-wrap;word-break:break-word;margin:0;max-height:320px;overflow:auto}
+button{background:#1e2530;color:var(--tx);border:1px solid #30363d;padding:8px 14px;border-radius:8px;font:inherit;cursor:pointer;min-height:40px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--blu);outline-offset:2px}
+input{background:var(--bg);color:var(--tx);border:1px solid #30363d;padding:8px;border-radius:8px;font:inherit;min-height:40px}
+#pairbox{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}#pairbox.hide{display:none}
+#ws.live{color:var(--grn)}#ws.off{color:var(--red)}#ws.auth{color:var(--amb)}
+.ghrow{display:flex;gap:8px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)}.ghrow:last-child{border-bottom:0}
+@media(max-width:700px){main{grid-template-columns:1fr}.hero h1{font-size:19px}}
+</style></head>
+<body>
+<div id="stale" role="alert"></div>
+<div class="top">
+<header>
+<span class="pill LOCKED" id="state">LOCKED</span>
+<span id="run">run —</span><span id="elapsed">elapsed —</span>
+<span id="last">last tick —</span><span id="ws" class="off" title="WebSocket">● offline</span>
+<button id="lock" type="button">Unlock</button>
+</header>
+<section class="hero">
+<h1 id="hero">Locked. Pair this device to watch the run.</h1>
+<div class="big" id="sub">Open the pair link Muse sent you, or paste a viewer token.</div>
+<div class="muted small" id="meta">heartbeat 20s · stale at 75s · silence alarm at 150s</div>
+<div id="pairbox"><input id="tok" type="password" placeholder="Viewer token" autocomplete="off" aria-label="Viewer token">
+<button id="pairbtn" type="button">Unlock</button></div>
+</section>
+</div>
+<main>
+<section class="card"><h3>Event timeline</h3>
+<svg id="spark" viewBox="0 0 480 90" width="100%" height="90" role="img" aria-label="CPU and disk sparkline"></svg>
+<div class="muted small">CPU% sum (green) · disk% (blue), last 60 ticks</div>
+<pre id="log" aria-live="polite"></pre></section>
+<div class="stack">
+<section class="card"><h3>GitHub</h3><div id="github" class="muted">No GitHub data yet.</div></section>
+<section class="card"><h3>Processes</h3><table id="proc"></table></section>
+<section class="card"><h3>Hot files</h3><table id="files"></table></section>
+<section class="card"><h3>Hooks · disk · repos</h3><pre id="hooks">—</pre></section>
+</div>
+</main>
+<script nonce="__NONCE__">
+"use strict";
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const arr=v=>Array.isArray(v)?v:[];
+const obj=v=>v&&typeof v==="object"&&!Array.isArray(v)?v:{};
+const LOG_CAP=80,STALE_S=75;
+let ws=null,authState="LOCKED",curState="LOCKED",lastTickMs=0,runStartMs=0,backoff=1000,authTimer=null;
+let prev=null,cpuHist=[],diskHist=[],logLines=[];
+const seenIds=new Set();
+function humanDur(s){s=Math.max(0,Math.floor(s));if(s<60)return s+"s";const m=Math.floor(s/60);if(m<60)return m+"m "+String(s%60).padStart(2,"0")+"s";const h=Math.floor(m/60);return h+"h "+String(m%60).padStart(2,"0")+"m"}
+function setPill(state){curState=state;const p=$("state");p.textContent=state.replaceAll("_"," ");p.className="pill "+state;document.title="["+state.replaceAll("_"," ")+"] Flight Deck"}
+function setWs(cls,txt){const w=$("ws");w.className=cls;w.textContent="● "+txt}
+function heroFor(state,tick){
+ const a=obj(tick.agent),step=a.step||a.phase||"";
+ switch(state){
+  case "LOCKED":return["Locked. Pair this device to watch the run.","Open the pair link Muse sent you, or paste a viewer token."];
+  case "AUTHENTICATING":return["Unlocking…","Checking this device's session with the Flight Deck."];
+  case "NO_RUN":return["Unlocked. No run has reported yet.","The hook posts every 20 seconds once a run starts. This page updates itself."];
+  case "NO_DATA":return["Heartbeat alive, but the agent sent no status.","VM is up; the run status file is missing or empty."+(step?" Last step: "+step:"")];
+  case "DEGRADED":return["Agent status looks stale or unclear.","Treating this as degraded, not active."+(step?" Last step: "+step:"")];
+  case "WAITING":return["Waiting on "+(a.waiting_on||"something")+".",step?("Paused at: "+step):"The run needs an outside answer before it can move."];
+  case "STALL_SUSPECTED":return["No progress for 5 minutes. Stall suspected.",step?("Stuck at: "+step):"Nothing changed across recent heartbeats."];
+  case "VM_SILENT_OR_RECYCLED":return["VM silent for over 150 seconds.","The watchdog fired. Check GitHub below for the last pushed work."];
+  case "DONE":return["Run finished.",step?("Final step: "+step):"The agent marked this run done."];
+  case "ACTIVE":return[step?("Working: "+step):"Agent is working.","Phase "+(a.phase||"—")+" · "+arr(tick.processes).length+" processes tracked."];
+  default:return[state.replaceAll("_"," "),step||""];
+ }}
+function pushLog(tsMs,text){
+ logLines.unshift(new Date(tsMs).toLocaleTimeString()+"  "+text);
+ logLines=logLines.slice(0,LOG_CAP);
+ $("log").textContent=logLines.join("\n");
+}
+function diffEvents(state,tick){
+ const ev=[];if(!prev||prev.state!==state)ev.push("state → "+state.replaceAll("_"," "));
+ if(prev){
+  const pf=new Set(arr(prev.tick.files).map(f=>f&&f.path));
+  arr(tick.files).forEach(f=>{if(f&&f.path&&!pf.has(f.path))ev.push("hot file "+f.path)});
+  const pa=obj(prev.tick.agent),a=obj(tick.agent);
+  if(pa.step!==a.step&&a.step)ev.push("step → "+a.step);
+  if(pa.waiting_on!==a.waiting_on)ev.push("waiting on → "+(a.waiting_on||"nothing"));
+  const pg=obj(prev.tick.git),g=obj(tick.git);
+  if(pg.head!==g.head&&g.head)ev.push("git → "+g.head);
+  const pp=new Set(arr(prev.tick.processes).map(p=>p&&(p.comm+"/"+(p.script||""))));
+  arr(tick.processes).forEach(p=>{if(!p)return;const k=p.comm+"/"+(p.script||"");if(!pp.has(k))ev.push("process + "+k)});
+ }
+ return ev.slice(0,12);
+}
+function renderGithub(gh){
+ try{
+  const rows=arr(gh);
+  if(!rows.length){$("github").textContent="No GitHub data yet.";return}
+  $("github").innerHTML=rows.map(g=>{g=obj(g);const name=String(g.repo||"").split("/")[1]||g.repo||"?";
+   return '<div class="ghrow"><strong>'+esc(name)+'</strong><span>'+esc(g.sha||"—")+'</span><span>'+esc(g.actions||"—")+'</span><span class="muted">'+esc(g.msg||"")+"</span></div>"}).join("");
+ }catch(e){$("github").textContent="GitHub panel failed to render."}
+}
+function render(state,tick,tsMs,id){
+ try{
+  tick=obj(tick);const a=obj(tick.agent);
+  if(id!=null){if(seenIds.has(id))return;seenIds.add(id);if(seenIds.size>500){const it=seenIds.values();for(let i=0;i<200;i++)seenIds.delete(it.next().value)}}
+  const tms=Number(tsMs)||(tick.ts?tick.ts*1000:Date.now());
+  lastTickMs=Math.max(lastTickMs,tms);
+  if(a.started_at)runStartMs=a.started_at*1000;
+  setPill(state);
+  $("run").textContent="run "+(a.run_id||"—");
+  const[h,sub]=heroFor(state,tick);$("hero").textContent=h;$("sub").textContent=sub;
+  const age=a.status_age_s;
+  $("meta").textContent="phase "+(a.phase||"—")+" · status file "+(age==null?"age unknown":humanDur(age)+" old")
+    +" · git "+(obj(tick.git).head||"—")+" dirty "+(obj(tick.git).dirty??"—")
+    +" · disk "+(obj(tick.disk).used_pct??"—")+"% used";
+  diffEvents(state,tick).forEach(e=>pushLog(tms,e));
+  $("proc").innerHTML="<tr><th>PID</th><th>COMM</th><th>SCRIPT</th><th>CPU%</th><th>MEM%</th><th>ELAPSED</th></tr>"
+   +arr(tick.processes).map(p=>{p=obj(p);return "<tr><td>"+esc(p.pid)+"</td><td>"+esc(p.comm)+"</td><td>"+esc(p.script||"")+"</td><td>"+esc(p.pcpu)+"</td><td>"+esc(p.pmem)+"</td><td>"+esc(p.etime)+"</td></tr>"}).join("");
+  $("files").innerHTML="<tr><th>PATH</th><th>AGE</th><th>BYTES</th></tr>"
+   +arr(tick.files).map(f=>{f=obj(f);return "<tr><td>"+esc(f.path)+"</td><td>"+esc(humanDur(f.age_s||0))+"</td><td>"+esc(f.bytes)+"</td></tr>"}).join("");
+  cpuHist.push(arr(tick.processes).reduce((s,p)=>s+(Number(obj(p).pcpu)||0),0));cpuHist=cpuHist.slice(-60);
+  if(obj(tick.disk).used_pct!=null){diskHist.push(Number(tick.disk.used_pct));diskHist=diskHist.slice(-60)}
+  const mx=Math.max(10,...cpuHist);
+  const pts=(h,f)=>h.map((v,i)=>((i*8)+4)+","+(82-f(v))).join(" ");
+  $("spark").innerHTML='<text x="4" y="14" fill="#8b949e" font-size="11">CPU% max '+mx.toFixed(0)+'</text>'
+   +'<polyline fill="none" stroke="#10b981" stroke-width="2" points="'+pts(cpuHist,v=>(v/mx)*62)+'"/>'
+   +'<polyline fill="none" stroke="#3b82f6" stroke-width="2" points="'+pts(diskHist,v=>(v/100)*62)+'"/>'
+   +'<text x="330" y="14" fill="#3b82f6" font-size="11">disk '+(diskHist.length?diskHist[diskHist.length-1]:"—")+'%</text>';
+  const hookLines=Object.entries(obj(tick.hooks)).map(([k,v])=>{v=obj(v);return k+": "+(v.outcome||"?")+" · "+(v.age_s==null?"—":humanDur(v.age_s)+" ago")+" · "+(v.polls??0)+" polls"});
+  const repoLines=Object.entries(obj(tick.repos)).map(([k,v])=>{v=obj(v);return k+": "+(v.head||"no-git")+" dirty "+(v.dirty??"—")});
+  $("hooks").textContent=[...hookLines,...repoLines].join("\n")||"—";
+  if(tick.github)renderGithub(tick.github);
+  prev={state,tick};
+ }catch(e){pushLog(Date.now(),"render error (tick skipped)")}
+}
+setInterval(()=>{
+ if(runStartMs)$("elapsed").textContent="elapsed "+humanDur((Date.now()-runStartMs)/1000);
+ if(lastTickMs){
+  const ageS=Math.floor((Date.now()-lastTickMs)/1000);
+  $("last").textContent="last tick "+humanDur(ageS)+" ago";
+  const stale=ageS>STALE_S&&curState!=="DONE"&&authState==="LIVE";
+  $("stale").className=stale?"on":"";
+  if(stale)$("stale").textContent="STALE — no heartbeat for "+humanDur(ageS)+". VM may be silent; alarm fires at 150s.";
+ }
+},1000);
+function showLocked(msg){
+ authState="LOCKED";setPill("LOCKED");setWs("off","offline");
+ $("pairbox").className="";$("lock").textContent="Unlock";
+ const[h,sub]=heroFor("LOCKED",{});$("hero").textContent=h;$("sub").textContent=msg||sub;
+}
+function connect(){
+ if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;
+ const tok=localStorage.getItem("fd_token");
+ if(!tok){showLocked();return}
+ authState="AUTHENTICATING";setPill("AUTHENTICATING");setWs("auth","unlocking");
+ $("pairbox").className="hide";$("lock").textContent="Lock";
+ const[h,sub]=heroFor("AUTHENTICATING",{});$("hero").textContent=h;$("sub").textContent=sub;
+ ws=new WebSocket(location.origin.replace(/^http/,"ws")+"/ws");
+ const sock=ws;
+ authTimer=setTimeout(()=>{if(authState!=="LIVE"){try{sock.close()}catch(e){}}},8000);
+ sock.onopen=()=>{sock.send(JSON.stringify({type:"auth",token:tok}))};
+ sock.onmessage=e=>{
+  let m;try{m=JSON.parse(e.data)}catch(err){return}
+  if(m.type==="auth_ok"){
+   clearTimeout(authTimer);authState="LIVE";backoff=1000;setWs("live","live");
+   if(m.github)renderGithub(m.github);
+   const ticks=arr(m.ticks);
+   if(!ticks.length){setPill("NO_RUN");const[hh,ss]=heroFor("NO_RUN",{});$("hero").textContent=hh;$("sub").textContent=ss}
+   else ticks.forEach(t=>render(t.state,t.tick,t.ts,t.id));
+  }else if(m.type==="tick"){
+   if(m.github)renderGithub(m.github);
+   render(m.state,m.tick,m.ts,m.id);
+  }else if(m.type==="github"){renderGithub(m.github)}
+ };
+ sock.onclose=e=>{
+  if(ws===sock)ws=null;clearTimeout(authTimer);setWs("off","offline");
+  if(e.code===4001){localStorage.removeItem("fd_token");showLocked("Session expired or revoked. Ask Muse for a fresh pair link.");return}
+  if(authState==="LOCKED")return;
+  authState="RECONNECTING";setWs("auth","reconnecting");
+  setTimeout(connect,backoff+Math.random()*500);backoff=Math.min(30000,backoff*2);
+ };
+ sock.onerror=()=>{try{sock.close()}catch(err){}};
+}
+function exchange(code){
+ authState="AUTHENTICATING";setPill("AUTHENTICATING");
+ fetch("/pair-exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})})
+  .then(r=>r.ok?r.json():Promise.reject(r.status))
+  .then(d=>{if(!d.token)throw new Error("no token");localStorage.setItem("fd_token",d.token);connect()})
+  .catch(()=>showLocked("Pair code invalid, expired, or rate-limited. Ask Muse for a fresh link."));
+}
+(function boot(){
+ const hash=new URLSearchParams(location.hash.replace(/^#/,""));
+ const q=new URLSearchParams(location.search);
+ const code=hash.get("pair")||q.get("pair");
+ if(code){history.replaceState(null,"",location.pathname);exchange(code);return}
+ connect();
+})();
+$("pairbtn").onclick=()=>{const t=$("tok").value.trim();if(t){localStorage.setItem("fd_token",t);$("tok").value="";connect()}};
+$("tok").addEventListener("keydown",e=>{if(e.key==="Enter")$("pairbtn").click()});
+$("lock").onclick=()=>{
+ const tok=localStorage.getItem("fd_token");
+ if(!tok){$("tok").focus();return}
+ authState="LOCKED";
+ fetch("/revoke",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:tok})}).catch(()=>{});
+ localStorage.removeItem("fd_token");
+ if(ws){try{ws.close()}catch(e){}ws=null}
+ showLocked("Locked. This device's session was revoked.");
+};
+</script></body></html>
