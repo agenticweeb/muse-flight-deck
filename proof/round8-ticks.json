@@ -1,0 +1,146 @@
+{
+ "type": "auth_ok",
+ "ticks": [
+  {
+   "id": 999,
+   "ts": 1798628482000,
+   "state": "ACTIVE",
+   "tick": {
+    "ts": 1798628482,
+    "formatter": "ok",
+    "processes": [
+     {
+      "pid": 96511,
+      "pcpu": 50.0,
+      "pmem": 0.1,
+      "etime": "00:00",
+      "state": "S",
+      "comm": "python3",
+      "script": "telemetry_format.py"
+     },
+     {
+      "pid": 706,
+      "pcpu": 10.4,
+      "pmem": 10.3,
+      "etime": "02:07:02",
+      "state": "S",
+      "comm": "hatch",
+      "script": ""
+     },
+     {
+      "pid": 96294,
+      "pcpu": 7.6,
+      "pmem": 4.4,
+      "etime": "00:14",
+      "state": "S",
+      "comm": "bun",
+      "script": "x7 procs"
+     },
+     {
+      "pid": 92896,
+      "pcpu": 3.9,
+      "pmem": 0.7,
+      "etime": "05:04",
+      "state": "S",
+      "comm": "python3",
+      "script": "trial7.py"
+     },
+     {
+      "pid": 1032,
+      "pcpu": 0.8,
+      "pmem": 0.2,
+      "etime": "02:04:17",
+      "state": "S",
+      "comm": "hatch-execd",
+      "script": ""
+     }
+    ],
+    "files": [
+     {
+      "path": "quant-trading-os/liquidation-data/liquidations-binance-mainnet-2026-12-30.jsonl",
+      "age_s": 10,
+      "bytes": 516122
+     },
+     {
+      "path": "muse-flight-deck/tests/page-escape.test.mjs",
+      "age_s": 13,
+      "bytes": 1402
+     },
+     {
+      "path": "quant-trading-os/liquidation-data/heartbeat.json",
+      "age_s": 29,
+      "bytes": 314
+     },
+     {
+      "path": "muse-flight-deck/src/page.generated.ts",
+      "age_s": 73,
+      "bytes": 44523
+     },
+     {
+      "path": "muse-flight-deck/public/index.html",
+      "age_s": 73,
+      "bytes": 42257
+     },
+     {
+      "path": "muse-flight-deck/scripts/render-proof.mjs",
+      "age_s": 75,
+      "bytes": 1769
+     },
+     {
+      "path": "muse-flight-deck/src/page.html",
+      "age_s": 75,
+      "bytes": 42257
+     },
+     {
+      "path": ".muse_status.json",
+      "age_s": 115,
+      "bytes": 175
+     }
+    ],
+    "git": {
+     "head": "2ad1966",
+     "dirty": 5
+    },
+    "repos": {
+     "quant-trading-os": {
+      "head": "api-tracked",
+      "dirty": 8
+     },
+     "muse-flight-deck": {
+      "head": "2ad1966",
+      "dirty": 5
+     },
+     "muse-operator-os": {
+      "head": "api-tracked",
+      "dirty": 0
+     }
+    },
+    "disk": {
+     "used_pct": 2.7,
+     "free_gb": 155.9
+    },
+    "agent": {
+     "run_id": "flight-deck-fix-20261230",
+     "phase": "fix",
+     "step": "mobile clipping + sinks + CI + redeploy",
+     "waiting_on": "",
+     "state": "ACTIVE",
+     "started_at": 1798628367,
+     "status_age_s": 115
+    },
+    "hooks": {
+     "telegram-wake": {
+      "outcome": "silent",
+      "age_s": 4,
+      "polls": 3665
+     },
+     "flight-telemetry": {
+      "outcome": "silent",
+      "age_s": 6,
+      "polls": 334
+     }
+    }
+   }
+  }
+ ]
+}
