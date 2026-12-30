@@ -4,7 +4,9 @@
 #   scripts/install-hook.sh --check   exit 1 if installed copies drifted
 # The hook reads INGEST_SLUG from ~/.config/flight-deck/.env at runtime and
 # feeds it to curl via stdin config: no slug in the installed file, argv, or
-# repo. Installed hook is chmod 700, env file tightened to 600.
+# repo. Installed hook + formatter are chmod 700, env file tightened to 600.
+# A stale flight-telemetry.sh beside the live -2 script is deleted: two
+# copies invite editing the dead one.
 # FD_HOME overrides $HOME for tests.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,15 +33,29 @@ if [ "${1:-}" = "--check" ]; then
   if [ -f "$HOOK_DEST" ] && [ "$(stat -c %a "$HOOK_DEST" 2>/dev/null)" != "700" ]; then
     echo "DRIFT: $HOOK_DEST mode != 700" >&2; fail=1
   fi
+  if [ -f "$FMT_DEST" ] && [ "$(stat -c %a "$FMT_DEST" 2>/dev/null)" != "700" ]; then
+    echo "DRIFT: $FMT_DEST mode != 700" >&2; fail=1
+  fi
+  STALE="$FD_HOME/hooks/scripts/flight-telemetry.sh"
+  if [ "$HOOK_DEST" != "$STALE" ] && [ -f "$STALE" ]; then
+    echo "DRIFT: stale hook $STALE still present (live hook is $HOOK_DEST)" >&2; fail=1
+  fi
   [ "$fail" = 0 ] && echo "hook install: no drift"
   exit "$fail"
 fi
 
 mkdir -p "$(dirname "$FMT_DEST")" "$(dirname "$HOOK_DEST")"
-cp "$ROOT/hooks/telemetry_format.py" "$FMT_DEST"
+cp "$ROOT/hooks/telemetry_format.py" "$FMT_DEST.tmp"
+chmod 700 "$FMT_DEST.tmp"
+mv "$FMT_DEST.tmp" "$FMT_DEST"
 cp "$ROOT/hooks/flight-telemetry.sh" "$HOOK_DEST.tmp"
 chmod 700 "$HOOK_DEST.tmp"
 mv "$HOOK_DEST.tmp" "$HOOK_DEST"
+STALE="$FD_HOME/hooks/scripts/flight-telemetry.sh"
+if [ "$HOOK_DEST" != "$STALE" ] && [ -f "$STALE" ]; then
+  rm "$STALE"
+  echo "deleted stale hook -> $STALE"
+fi
 [ -f "$ENV_FILE" ] && chmod 600 "$ENV_FILE"
 echo "installed formatter -> $FMT_DEST"
 echo "installed hook -> $HOOK_DEST"

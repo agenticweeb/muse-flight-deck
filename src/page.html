@@ -60,6 +60,8 @@ label{font-size:12px;color:var(--mut);display:grid;gap:4px}
 #alertwarn.on{display:block}
 .ghrow a{color:var(--blu);text-decoration:none}.ghrow a:hover{text-decoration:underline}
 .tap{cursor:pointer}.expanded{white-space:normal!important;overflow-wrap:anywhere}
+td[tabindex]:focus-visible,.tap:focus-visible{outline:2px solid var(--blu);outline-offset:-2px}
+#lock.confirm{background:#7f1d1d;color:#fff;border-color:var(--red);font-weight:700}
 #history{display:none}#history.on{display:block}
 .hidebtn{display:none!important}
 @media(max-width:700px){main{grid-template-columns:1fr}.hero h1{font-size:19px}header{gap:6px 8px}.trust>span{margin-right:12px}}
@@ -108,6 +110,7 @@ label{font-size:12px;color:var(--mut);display:grid;gap:4px}
 <script nonce="__NONCE__">
 "use strict";
 const $=id=>document.getElementById(id);
+const cssEsc=s=>window.CSS&&CSS.escape?CSS.escape(s):String(s).replace(/["\\\]]/g,"\\$&");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const arr=v=>Array.isArray(v)?v:[];
 const obj=v=>v&&typeof v==="object"&&!Array.isArray(v)?v:{};
@@ -125,7 +128,11 @@ function truncMid(s,n){s=String(s??"");if(s.length<=n)return s;const h=Math.floo
 function setPill(state){const p=$("state");p.textContent=state.replaceAll("_"," ");p.className="pill "+state;document.title="["+state.replaceAll("_"," ")+"] Flight Deck"}
 function announce(state){$("live").textContent="State: "+state.replaceAll("_"," ")}
 function setWs(cls,txt){const w=$("ws");w.className=cls;w.textContent="● "+txt}
-function fmtAbs(ms){if(!ms)return"—";try{return new Date(ms).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",timeZoneName:"short"})}catch(e){return new Date(ms).toISOString()}}
+// All absolute times render in EAT (Africa/Nairobi, Mystic's timezone),
+// labeled, whatever timezone the viewing device sits in.
+function fmtAbs(ms){if(!ms)return"—";try{return new Date(ms).toLocaleString("en-GB",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false,timeZone:"Africa/Nairobi"})+" EAT"}catch(e){return new Date(ms).toISOString()}}
+function fmtTime(ms){try{return new Date(ms).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false,timeZone:"Africa/Nairobi"})+" EAT"}catch(e){return new Date(ms).toLocaleTimeString()}}
+function safeHref(u){try{const x=new URL(u);return x.protocol==="https:"&&x.hostname==="github.com"?x.href:null}catch(e){return null}}
 function heroFor(state,tick){
  const a=obj(tick.agent),step=a.step||a.phase||"";
  switch(state){
@@ -149,7 +156,7 @@ function heroFor(state,tick){
   default:return[state.replaceAll("_"," "),step||""];
  }}
 function pushLog(tsMs,text){
- logLines.unshift(new Date(tsMs).toLocaleTimeString()+"  "+text);
+ logLines.unshift(fmtTime(tsMs)+"  "+text);
  logLines=logLines.slice(0,LOG_CAP);
  $("log").textContent=logLines.join("\n");
 }
@@ -168,17 +175,39 @@ function diffEvents(state,tick){
  }
  return ev.slice(0,12);
 }
+function chanLabel(name,c){
+ c=obj(c);
+ if(!c.configured)return name+" off";
+ if(c.proven)return name+" proven ok";
+ if(c.ok===false)return name+" FAILED"+(c.status?" HTTP "+c.status:"")+(c.error?" ("+c.error+")":"");
+ return name+" configured, never proven";
+}
 function renderAlertWarn(){
  const w=$("alertwarn");if(!meta){w.className="";return}
- const al=obj(meta.alert),last=obj(al.last);
- if(!al.armed){w.className="on";w.textContent="⚠ Alerts NOT armed — silence will not notify anyone. Set OPTIONAL_ALERT_URL on the Worker.";return}
- if(al.last&&!last.ok){
+ const al=obj(meta.alert),last=obj(al.last),ch=obj(al.channels);
+ const queued=arr(al.outbox);
+ const nextRetry=queued.length?Math.min(...queued.map(o=>Number(o.next_at)||Infinity)):0;
+ const queueTxt=queued.length?"; "+queued.length+" queued in outbox, next retry "
+   +(nextRetry&&isFinite(nextRetry)?fmtAbs(nextRetry)+" (in "+humanDur((nextRetry-serverNow())/1000)+")":"soon")
+   +" · attempts "+queued.map(o=>o.kind+"×"+o.attempts).join(", "):"";
+ const dead=obj(al.dead);
+ const deadTxt=al.dead?"; DEAD-LETTER: "+dead.kind+" gave up after "+dead.attempts
+   +" attempts at "+fmtAbs(dead.at)+" — fix the channel, then alert-test":"";
+ if(!al.configured){w.className="on";w.textContent="⚠ Alerts NOT configured — silence will not notify anyone. Set OPTIONAL_ALERT_URL on the Worker.";return}
+ if(!al.armed){
   w.className="on";
-  const queued=arr(al.outbox).length;
-  w.textContent="⚠ Last alert FAILED ("+(last.kind||"alert")+(last.status?" HTTP "+last.status:" network")
-   +", "+humanDur((serverNow()-Number(last.at||serverNow()))/1000)+" ago"
-   +(queued?"; "+queued+" queued in outbox for retry":"")
-   +"). Alerts may not reach you — check the ntfy subscription / alert channel.";
+  w.textContent="⚠ Alerts configured but NOT proven — no channel has delivered successfully yet ("
+   +chanLabel("webhook",ch.webhook)+" · "+chanLabel("email",ch.email)+")"
+   +queueTxt+deadTxt+". Run alert-test; until one channel returns ok, silence may not reach you.";
+  return;
+ }
+ if((al.last&&!last.ok)||queued.length||al.dead){
+  w.className="on";
+  w.textContent="⚠ "+(al.last&&!last.ok
+    ?"Last alert FAILED ("+(last.kind||"alert")+(last.status?" HTTP "+last.status:" network")
+     +", "+humanDur((serverNow()-Number(last.at||serverNow()))/1000)+" ago)"
+    :"Alert delivery pending")
+   +queueTxt+deadTxt+". Check the ntfy subscription / alert channel.";
   return;
  }
  w.className="";w.textContent="";
@@ -194,23 +223,30 @@ function renderGithub(gh){
   const seen=new Set();
   rows.forEach(g=>{
    g=obj(g);const key=String(g.repo||"?");seen.add(key);
-   let row=box.querySelector('[data-repo="'+CSS.escape(key)+'"]');
+   let row=box.querySelector('[data-repo="'+cssEsc(key)+'"]');
    if(!row){
     row=document.createElement("div");row.className="ghrow";row.dataset.repo=key;
     row.innerHTML='<strong></strong> <a class="sha" target="_blank" rel="noopener noreferrer"></a>'
      +' · <a class="act" target="_blank" rel="noopener noreferrer"></a>'
-     +' · <span class="age muted"></span> · <span class="msg muted tap" title="Tap to expand"></span>'
+     +' · <span class="age muted"></span> · <span class="msg muted tap" tabindex="0" role="button" aria-expanded="false" title="Tap or Enter to expand"></span>'
      +' <span class="why stalebadge"></span>';
-    row.querySelector(".msg").addEventListener("click",e=>e.currentTarget.classList.toggle("expanded"));
+    const msgEl=row.querySelector(".msg");
+    const toggleMsg=()=>{const open=msgEl.classList.toggle("expanded");
+     msgEl.setAttribute("aria-expanded",String(open));
+     msgEl.textContent=open?(msgEl.dataset.full||""):truncMid(msgEl.dataset.full||"",60)};
+    msgEl.addEventListener("click",toggleMsg);
+    msgEl.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();toggleMsg()}});
     box.appendChild(row);
    }
    const name=key.split("/")[1]||key;
    const set=(sel,txt)=>{const el=row.querySelector(sel);if(el.textContent!==txt)el.textContent=txt};
    set("strong",name);
    const sha=row.querySelector(".sha");set(".sha",g.sha||"—");
-   if(g.commit_url&&sha.href!==g.commit_url)sha.href=g.commit_url;
+   const shaHref=safeHref(g.commit_url);
+   if(shaHref&&sha.href!==shaHref)sha.href=shaHref;else if(!shaHref)sha.removeAttribute("href");
    const act=row.querySelector(".act");set(".act",g.actions||"—");
-   if(g.actions_url&&act.href!==g.actions_url)act.href=g.actions_url;
+   const actHref=safeHref(g.actions_url);
+   if(actHref&&act.href!==actHref)act.href=actHref;else if(!actHref)act.removeAttribute("href");
    const fetched=g.fetched_at?("fetched "+humanDur((serverNow()-g.fetched_at)/1000)+" ago"):"never fetched";
    const commit=g.commit_at?("commit "+humanDur((serverNow()-g.commit_at)/1000)+" ago"):"";
    set(".age",fetched+(commit?" · "+commit:""));
@@ -218,7 +254,9 @@ function renderGithub(gh){
    if(!msg.classList.contains("expanded"))set(".msg",truncMid(g.msg||"",60));
    msg.dataset.full=g.msg||"";
    if(msg.classList.contains("expanded"))set(".msg",g.msg||"");
-   set(".why",g.stale?("stale — "+(g.reason||"refresh failed")):(g.ok?"":(g.reason||"unreachable")));
+   const why=[g.stale?"stale":"",g.reason||(!g.ok?"cause: unreachable":""),g.action||""]
+    .filter(Boolean).join(" · ");
+   set(".why",why?"— "+why:"");
   });
   [...box.children].forEach(el=>{if(el.dataset&&el.dataset.repo&&!seen.has(el.dataset.repo))el.remove()});
  }catch(e){$("github").textContent="GitHub panel failed to render."}
@@ -231,7 +269,10 @@ function trustSpan(id){
 }
 function setTrust(id,html){
  const el=trustSpan(id);
- if(el.dataset.html!==html){el.innerHTML=html;el.dataset.html=html}
+ // Literal separator inside the text: margin-only separation vanishes
+ // when the strip wraps, merging two facts into one unreadable run.
+ const full=html&&id!=="build"?'· '+html:html;
+ if(el.dataset.html!==full){el.innerHTML=full;el.dataset.html=full}
  el.style.display=html?"":"none";
 }
 function renderTrust(){
@@ -242,14 +283,19 @@ function renderTrust(){
   const v=String(meta.version||"dev");
   setTrust("build",'build <b title="'+esc(v)+'">'+esc(v.slice(0,7))+"</b>");
   const al=obj(meta.alert),last=obj(al.last),ch=obj(al.channels);
-  const chans=[ch.webhook?"webhook":"",ch.email?"email":""].filter(Boolean).join("+");
-  if(al.armed){
-   setTrust("alert",'alert <b class="ok">armed</b>'+(chans?" ("+esc(chans)+")":"")+(al.last
+  const chans=esc(chanLabel("webhook",ch.webhook))+" · "+esc(chanLabel("email",ch.email));
+  const queued=arr(al.outbox);
+  const nextRetry=queued.length?Math.min(...queued.map(o=>Number(o.next_at)||Infinity)):0;
+  if(al.configured){
+   setTrust("alert","alert "+(al.armed?'<b class="ok">armed</b>':'<b class="warn">NOT proven</b>')
+    +" ("+chans+")"+(al.last
      ?" · last "+esc(last.kind||"alert")+" "+(last.ok?'<b class="ok">ok</b>':'<b class="bad">failed'+(last.status?" "+esc(last.status):"")+"</b>")
        +" "+humanDur((serverNow()-Number(last.at||serverNow()))/1000)+" ago ("+esc(fmtAbs(Number(last.at)))+")"
      :" · never fired")
-     +(arr(al.outbox).length?' · <b class="warn">'+arr(al.outbox).length+" in outbox</b>":""));
-  }else setTrust("alert",'<b class="warn">alert NOT armed</b>');
+    +(queued.length?' · <b class="warn">'+queued.length+" in outbox, next retry "
+      +esc(fmtAbs(nextRetry))+"</b>":"")
+    +(al.dead?' · <b class="bad">dead-letter '+esc(obj(al.dead).kind)+"</b>":""));
+  }else setTrust("alert",'<b class="warn">alert NOT configured</b>');
   setTrust("github","github data <b>"+(meta.github_at?humanDur((serverNow()-meta.github_at)/1000)+" old":"never fetched")+"</b>");
  }else{setTrust("build","");setTrust("alert","");setTrust("github","")}
  if(session&&session.expires_at){
@@ -270,35 +316,85 @@ function applyMeta(m){
  renderTrust();
 }
 function renderSpark(){
- const mx=Math.max(10,...cpuHist);
+ // Two series, two scales, both labeled: CPU sum auto-scales to a nice
+ // ceiling (left, green), disk is fixed 0-100% (right, blue). Sharing one
+ // unlabeled axis made 11% CPU look like a full-scale spike.
+ const rawMax=Math.max(10,...cpuHist);
+ const mx=[25,50,100,200,400,800].find(v=>v>=rawMax)||Math.ceil(rawMax/100)*100;
  const cpuNow=cpuHist.length?cpuHist[cpuHist.length-1]:null;
  const diskNow=diskHist.length?diskHist[diskHist.length-1]:null;
- const pts=(h,f)=>h.map((v,i)=>((i*(464/Math.max(1,59)))+8)+","+(84-f(v))).join(" ");
- $("spark").innerHTML=
-  '<line x1="8" y1="84" x2="472" y2="84" stroke="#232b36"/>'
-  +'<text x="8" y="14" fill="#10b981" font-size="11">CPU now '+(cpuNow==null?"—":cpuNow.toFixed(0)+"%")+" · max "+mx.toFixed(0)+"%</text>"
-  +'<text x="330" y="14" fill="#60a5fa" font-size="11">disk '+(diskNow==null?"—":diskNow+"%")+"</text>"
-  +'<text x="8" y="95" fill="#9aa7b4" font-size="10">0%</text>'
-  +'<text x="8" y="52" fill="#9aa7b4" font-size="10">'+Math.round(mx/2)+'%</text>'
-  +'<text x="440" y="95" fill="#9aa7b4" font-size="10">now</text>'
-  +'<text x="200" y="95" fill="#9aa7b4" font-size="10">-'+Math.round(cpuHist.length*20/60)+'m</text>'
-  +'<polyline fill="none" stroke="#10b981" stroke-width="2" points="'+pts(cpuHist,v=>(v/mx)*62)+'"/>'
-  +'<polyline fill="none" stroke="#60a5fa" stroke-width="2" points="'+pts(diskHist,v=>(v/100)*62)+'"/>';
+ const X=i=>472-((59-i)*(428/59));
+ const pts=(h,f)=>h.map((v,i)=>X(60-h.length+i)+","+(80-f(v))).join(" ");
+ const grid=[0,0.5,1].map(fr=>'<line x1="44" y1="'+(80-fr*56)+'" x2="436" y2="'+(80-fr*56)+'" stroke="#232b36"/>'
+   +'<text x="40" y="'+(83-fr*56)+'" fill="#10b981" font-size="10" text-anchor="end">'+Math.round(mx*fr)+'%</text>'
+   +'<text x="440" y="'+(83-fr*56)+'" fill="#60a5fa" font-size="10">'+Math.round(100*fr)+'%</text>').join("");
+ $("spark").innerHTML=grid
+  +'<text x="44" y="14" fill="#10b981" font-size="11">CPU now '+(cpuNow==null?"—":cpuNow.toFixed(0)+"%")+" · scale 0–"+mx+"%</text>"
+  +'<text x="436" y="14" fill="#60a5fa" font-size="11" text-anchor="end">disk '+(diskNow==null?"—":diskNow+"%")+" · scale 0–100%</text>"
+  +'<text x="44" y="95" fill="#9aa7b4" font-size="10">-'+Math.round(Math.max(cpuHist.length,1)*20/60)+'m</text>'
+  +'<text x="436" y="95" fill="#9aa7b4" font-size="10" text-anchor="end">now</text>'
+  +(cpuHist.length>1?'<polyline fill="none" stroke="#10b981" stroke-width="2" points="'+pts(cpuHist,v=>(v/mx)*56)+'"/>':"")
+  +(diskHist.length>1?'<polyline fill="none" stroke="#60a5fa" stroke-width="2" points="'+pts(diskHist,v=>(v/100)*56)+'"/>':"");
  const mins=Math.round(cpuHist.length*20/60);
- $("sparkcap").textContent="CPU% sum (green) · disk% (blue) · last "+cpuHist.length+" ticks (~"+mins+"m)";
+ $("sparkcap").textContent="CPU% sum (green, left scale 0–"+mx+"%) · disk% (blue, right scale 0–100%) · last "+cpuHist.length+" ticks (~"+mins+"m)";
  $("spark").setAttribute("aria-label","CPU now "+(cpuNow==null?"unknown":cpuNow.toFixed(0)+" percent")
-  +", max "+mx.toFixed(0)+" percent over last "+cpuHist.length+" ticks. Disk "
-  +(diskNow==null?"unknown":diskNow+" percent")+".");
+  +", scale 0 to "+mx+" percent over last "+cpuHist.length+" ticks. Disk "
+  +(diskNow==null?"unknown":diskNow+" percent")+", scale 0 to 100 percent.");
+}
+function buildTable(table,caption,cols,heads){
+ if(table.dataset.built==="1")return;
+ table.dataset.built="1";
+ table.innerHTML="<caption>"+caption+"</caption><colgroup>"
+  +Array.from({length:cols},()=>"<col>").join("")+"</colgroup><thead><tr>"
+  +heads.map(h=>"<th scope='col'>"+h+"</th>").join("")+"</tr></thead><tbody></tbody>";
+}
+function setCell(td,full,short){
+ td.dataset.full=full;td.dataset.short=short;
+ if(full!==short){td.title=full;td.tabIndex=0;td.setAttribute("role","button");
+  td.setAttribute("aria-expanded",String(td.classList.contains("expanded")))}
+ else{td.removeAttribute("title");td.removeAttribute("tabindex");
+  td.removeAttribute("role");td.removeAttribute("aria-expanded");
+  td.classList.remove("expanded")}
+ const want=td.classList.contains("expanded")?full:short;
+ if(td.textContent!==want)td.textContent=want;
+}
+function renderRows(table,rows){
+ // In-place keyed rows: rebuilding innerHTML every 20s tick killed
+ // expanded cells, focus, and text selection mid-read.
+ const tbody=table.querySelector("tbody");if(!tbody)return;
+ const seen=new Set();
+ rows.forEach((r,idx)=>{
+  seen.add(r.key);
+  let tr=tbody.querySelector('[data-k="'+cssEsc(r.key)+'"]');
+  if(!tr){tr=document.createElement("tr");tr.dataset.k=r.key;
+   r.cells.forEach(()=>tr.appendChild(document.createElement("td")));
+   tbody.appendChild(tr)}
+  if(tbody.children[idx]!==tr)tbody.insertBefore(tr,tbody.children[idx]||null);
+  r.cells.forEach((c,i)=>setCell(tr.children[i],c[0],c[1]));
+ });
+ [...tbody.children].forEach(tr=>{if(!seen.has(tr.dataset.k))tr.remove()});
 }
 function renderPanels(tick){
  const a=obj(tick.agent);
- $("proc").innerHTML="<caption>Top processes by CPU</caption><colgroup><col><col><col><col><col><col></colgroup><tr><th scope='col'>PID</th><th scope='col'>COMM</th><th scope='col'>SCRIPT</th><th scope='col'>CPU%</th><th scope='col'>MEM%</th><th scope='col'>RUNNING</th></tr>"
-  +arr(tick.processes).map(p=>{p=obj(p);return "<tr><td>"+esc(p.pid)+"</td><td title='"+esc(p.comm)+"'>"+esc(truncMid(p.comm,18))+"</td><td title='"+esc(p.script||"")+"'>"+esc(truncMid(p.script||"",18))+"</td><td>"+esc((Number(p.pcpu)||0).toFixed(1))+"</td><td>"+esc((Number(p.pmem)||0).toFixed(1))+"</td><td>"+esc(humanEtime(p.etime))+"</td></tr>"}).join("");
- $("files").innerHTML="<caption>Recently changed files</caption><colgroup><col><col><col></colgroup><tr><th scope='col'>PATH</th><th scope='col'>AGE</th><th scope='col'>SIZE</th></tr>"
-  +arr(tick.files).map(f=>{f=obj(f);return "<tr><td title='"+esc(f.path)+"'>"+esc(truncMid(f.path,44))+"</td><td>"+esc(humanDur(f.age_s||0))+"</td><td>"+esc(humanBytes(f.bytes))+"</td></tr>"}).join("");
+ buildTable($("proc"),"Top processes by CPU (grouped, noise filtered)",6,
+  ["PID","COMM","SCRIPT","CPU%","MEM%","RUNNING"]);
+ renderRows($("proc"),arr(tick.processes).map(p=>{p=obj(p);return{
+  key:String(p.pid)+"/"+p.comm+"/"+(p.script||""),
+  cells:[[String(p.pid),String(p.pid)],[String(p.comm||""),truncMid(p.comm,18)],
+   [String(p.script||""),truncMid(p.script||"",18)],
+   [(Number(p.pcpu)||0).toFixed(1),(Number(p.pcpu)||0).toFixed(1)],
+   [(Number(p.pmem)||0).toFixed(1),(Number(p.pmem)||0).toFixed(1)],
+   [humanEtime(p.etime),humanEtime(p.etime)]]}}));
+ buildTable($("files"),"Recently changed files",3,["PATH","AGE","SIZE"]);
+ renderRows($("files"),arr(tick.files).map(f=>{f=obj(f);return{
+  key:String(f.path),
+  cells:[[String(f.path||""),truncMid(f.path,44)],
+   [humanDur(f.age_s||0),humanDur(f.age_s||0)],
+   [humanBytes(f.bytes),humanBytes(f.bytes)]]}}));
  const hookLines=Object.entries(obj(tick.hooks)).map(([k,v])=>{v=obj(v);return k+": "+(v.outcome||"?")+" · "+(v.age_s==null?"—":humanDur(v.age_s)+" ago")+" · "+(v.polls??0)+" polls"});
  const repoLines=Object.entries(obj(tick.repos)).map(([k,v])=>{v=obj(v);return k+": "+(v.head||"no-git")+" dirty "+(v.dirty??"—")});
- $("hooks").textContent=[...hookLines,...repoLines].join("\n")||"—";
+ const hookTxt=[...hookLines,...repoLines].join("\n")||"—";
+ if($("hooks").textContent!==hookTxt)$("hooks").textContent=hookTxt;
  const age=a.status_age_s;
  $("meta").textContent="phase "+(a.phase||"—")+" · status file "+(age==null?"age unknown":humanDur(age)+" old")
    +" · git "+(obj(tick.git).head||"—")+" dirty "+(obj(tick.git).dirty??"—")
@@ -385,7 +481,7 @@ setInterval(()=>{
 function showLocked(msg){
  authState="LOCKED";curState="LOCKED";setPill("LOCKED");setWs("off","offline");
  $("pairbox").className="";$("main").className="hide";
- $("lock").textContent="Unlock";$("stale").className="";
+ $("lock").textContent="Unlock";$("lock").className="";$("stale").className="";
  const[h,sub]=heroFor("LOCKED",{});$("hero").textContent=h;$("sub").textContent=msg||sub;
 }
 function connect(){
@@ -482,9 +578,22 @@ $("codebtn").onclick=()=>{
  exchange(c,true);
 };
 $("code").addEventListener("keydown",e=>{if(e.key==="Enter")$("codebtn").click()});
+let lockArmedUntil=0,lockArmTimer=null;
 $("lock").onclick=async()=>{
  const tok=localStorage.getItem("fd_token");
  if(!tok){$("code").focus();return}
+ // Confirm step: one stray tap must not revoke the only paired device.
+ if(Date.now()>lockArmedUntil){
+  lockArmedUntil=Date.now()+5000;
+  $("lock").textContent="Confirm lock & revoke?";
+  $("lock").className="confirm";
+  $("live").textContent="Tap Lock again within 5 seconds to confirm revoking this device.";
+  clearTimeout(lockArmTimer);
+  lockArmTimer=setTimeout(()=>{lockArmedUntil=0;$("lock").className="";
+   if(authState!=="LOCKED")$("lock").textContent="Lock & revoke this device"},5000);
+  return;
+ }
+ clearTimeout(lockArmTimer);lockArmedUntil=0;$("lock").className="";
  authState="LOCKED";
  $("lock").disabled=true;$("lock").textContent="Revoking…";
  // Await the revoke: locking must mean the server killed the session,
@@ -528,9 +637,20 @@ $("diag").onclick=async()=>{
  }
  setTimeout(()=>{$("diag").textContent="Copy diagnostics"},2000);
 };
-// Tap-to-expand truncated cells (title tooltips do not exist on touch).
+// Expand truncated cells: tap or keyboard (Enter/Space), toggles both
+// ways. Title tooltips do not exist on touch; focus must survive ticks.
+function toggleCell(td){
+ if(!td||!td.dataset.full||td.dataset.full===td.dataset.short)return;
+ const open=td.classList.toggle("expanded");
+ td.textContent=open?td.dataset.full:td.dataset.short;
+ td.setAttribute("aria-expanded",String(open));
+}
 document.addEventListener("click",e=>{
+ toggleCell(e.target.closest&&e.target.closest("td[title]"));
+});
+document.addEventListener("keydown",e=>{
+ if(e.key!=="Enter"&&e.key!==" ")return;
  const td=e.target.closest&&e.target.closest("td[title]");
- if(td&&td.title&&td.textContent.includes("…")){td.textContent=td.title;td.classList.add("expanded")}
+ if(td){e.preventDefault();toggleCell(td)}
 });
 </script></body></html>

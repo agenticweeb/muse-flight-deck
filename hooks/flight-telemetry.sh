@@ -13,19 +13,21 @@ if [ -z "${SLUG:-}" ]; then
   silent 'telemetry failed: INGEST_SLUG missing in env file' '{}'
   exit 0
 fi
-if body=$(timeout 8 python3 ~/workspace/tools/telemetry_format.py 2>/dev/null) && [ -n "$body" ]; then
+# Budget: script_timeout is 15s. Worst case 6 (formatter) + 3 (curl)
+# + 1 (sleep) + 3 (curl retry) = 13s, inside the budget with headroom.
+if body=$(timeout 6 python3 ~/workspace/tools/telemetry_format.py 2>/dev/null) && [ -n "$body" ]; then
   :
 else
   body="{\"formatter\":\"failed\",\"ts\":$(date +%s)}"
 fi
 post() {
   printf 'url = "https://muse-flight-deck.mochinokweguiyo.workers.dev/ping/%s"\n' "$SLUG" |
-    curl -sS --max-time 5 -K - -o /dev/null -w '%{http_code}' \
+    curl -sS --max-time 3 -K - -o /dev/null -w '%{http_code}' \
       -X POST -H 'Content-Type: application/json' --data "$body" 2>/dev/null
 }
 code=$(post || echo 000)
 if [ "$code" != "200" ]; then
-  sleep 2
+  sleep 1
   code=$(post || echo 000)
 fi
 if [ "$code" = "200" ]; then

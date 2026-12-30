@@ -51,6 +51,19 @@ class Procs(unittest.TestCase):
         rows = tf.procs(raw)
         self.assertEqual([r["comm"] for r in rows], ["python3"])
 
+    def test_noise_filtered_and_duplicates_grouped(self):
+        raw = ("PID %CPU %MEM ELAPSED S COMMAND\n"
+               "1 5.0 1.0 00:10 S chrome\n"
+               "2 3.0 1.0 00:10 S chrome\n"
+               "3 9.0 0.1 00:10 S kworker/0:1H\n"
+               "4 8.0 0.1 00:10 S migration/2\n"
+               "5 0.0 0.1 00:10 S systemd\n"
+               "6 2.0 0.5 00:10 S python3\n")
+        rows = tf.procs(raw)
+        self.assertEqual([r["comm"] for r in rows], ["chrome", "python3"])
+        self.assertEqual(rows[0]["pcpu"], 8.0)
+        self.assertEqual(rows[0]["script"], "x2 procs")
+
 
 
 

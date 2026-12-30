@@ -20,6 +20,11 @@ export interface Tick {
   hooks: Record<string, { outcome: string; age_s: number | null; polls: number }>;
 }
 
+/** Kernel threads + one-shot shell tools flood the process panel and say
+ *  nothing about the run. Filtered here (server) and in the formatter. */
+const NOISE_COMM = /^\[?(kworker|migration|cpuhp|ksoftirqd|rcu_|irq\/|scsi_|kdevtmpfs|netns|khungtaskd|oom_reaper|writeback|kcompactd|ksmd|khugepaged|kintegrityd|kblockd|ata_sff|devfreq_wq|kstrp|kswapd|kthreadd|idle_inject|watchdog|ps|sleep|cat|head|tail|grep|sed|awk|tr|cut|date|stat|find|timeout|curl)\b/i;
+export const isNoiseProcess = (comm: string): boolean => NOISE_COMM.test(comm || "");
+
 const DENY = /(secret|token|password|passwd|credential|api[_-]?key|bearer|session|cookie|private|\.env|\.pem$|\.key$|\.p12$|id_rsa|id_ed25519|\.ssh|\.aws|\.gnupg|\.netrc|\.npmrc|auth\.json)/i;
 export const isDenied = (s: string): boolean => DENY.test(s);
 
@@ -51,7 +56,7 @@ export function sanitizeTick(raw: unknown): Tick {
       pmem: num(q.pmem, 0, 100) ?? 0, etime: str(q.etime, 20), state: str(q.state, 4),
       comm: str(q.comm, 40), script: str(q.script, 40),
     };
-  }).filter((p) => p.comm);
+  }).filter((p) => p.comm && !isNoiseProcess(p.comm));
   const files = (Array.isArray(b.files) ? b.files : []).slice(0, 12).map((f) => {
     const q = obj(f);
     return { path: str(q.path, 180), age_s: num(q.age_s, 0, 86400 * 365) ?? 0, bytes: num(q.bytes, 0, 1e12) ?? 0 };

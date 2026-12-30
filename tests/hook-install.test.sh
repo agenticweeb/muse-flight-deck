@@ -10,7 +10,20 @@ cat > "$TMP/hooks/definitions/flight-telemetry.json" <<'JSON'
 {"id":"flight-telemetry","script_path":"~/hooks/scripts/flight-telemetry-2.sh"}
 JSON
 export FD_HOME="$TMP"
+mkdir -p "$TMP/hooks/scripts"
+printf '# stale dead copy\n' > "$TMP/hooks/scripts/flight-telemetry.sh"
 "$ROOT/scripts/install-hook.sh" >/dev/null
+# Stale hook beside the live -2 script must be deleted by install.
+[ ! -f "$TMP/hooks/scripts/flight-telemetry.sh" ] || { echo "FAIL - stale hook kept" >&2; exit 1; }
+[ "$(stat -c %a "$TMP/workspace/tools/telemetry_format.py")" = "700" ] || { echo "FAIL - formatter mode != 700" >&2; exit 1; }
+echo "ok - stale hook deleted, formatter mode 700"
+# Hook budget: formatter timeout + curl + sleep + curl retry < 15s timeout.
+fmt=$(grep -oE 'timeout [0-9]+ python3 ~' "$ROOT/hooks/flight-telemetry.sh" | grep -oE '[0-9]+' | head -1)
+curl_t=$(grep -oE -- '--max-time [0-9]+' "$ROOT/hooks/flight-telemetry.sh" | grep -oE '[0-9]+' | head -1)
+sleep_t=$(grep -oE 'sleep [0-9]+' "$ROOT/hooks/flight-telemetry.sh" | grep -oE '[0-9]+' | head -1)
+total=$((fmt + curl_t + sleep_t + curl_t))
+[ "$total" -lt 15 ] || { echo "FAIL - hook worst case ${total}s >= 15s budget" >&2; exit 1; }
+echo "ok - hook worst case ${total}s < 15s budget"
 "$ROOT/scripts/install-hook.sh" --check >/dev/null
 # Slug must NOT be in the installed file; hook reads env + curl -K stdin.
 if grep -q 'fixture-slug-123' "$TMP/hooks/scripts/flight-telemetry-2.sh"; then

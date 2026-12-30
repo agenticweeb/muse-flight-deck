@@ -87,6 +87,12 @@ try {
   assert.doesNotMatch(html, /Viewer token/);   // viewer token retired
   assert.match(page.headers.get("strict-transport-security") || "", /max-age=/);
   assert.match(html, /has\("pair"\)/);         // ?pair= rejected
+  assert.match(html, /Africa\/Nairobi/);        // EAT absolute times
+  assert.match(html, /Confirm lock/);           // lock confirm step
+  assert.match(html, /next retry/);             // outbox next-retry banner
+  assert.match(html, /NOT proven/);             // channel proof states
+  assert.match(html, /aria-expanded/);          // keyboard expand
+  assert.match(html, /renderRows/);             // in-place panels
   assert.doesNotMatch(html, /get\("pair"\)\s*\|\|/);
   ok("CSP connect-src self; page has code entry, demotion, trust strip");
 
@@ -126,8 +132,14 @@ try {
   const mint2 = await post(`/pair/${ADMIN}`);
   assert.equal(mint1.status, 200); assert.equal(mint2.status, 200);
   assert.equal((await post("/pair-exchange", { code: mint1.json.code })).status, 401);
-  const ex = await post("/pair-exchange", { code: mint2.json.code.toLowerCase() });
-  assert.equal(ex.status, 200);
+  // Atomic consume: two concurrent exchanges of one code, exactly one wins.
+  const race = await Promise.all([
+    post("/pair-exchange", { code: mint2.json.code.toLowerCase() }),
+    post("/pair-exchange", { code: mint2.json.code }),
+  ]);
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 401],
+    "single-use code consumed atomically");
+  const ex = race.find((r) => r.status === 200);
   assert.ok(ex.json.token && ex.json.expires_at > Date.now());
   ok("pair mint invalidates prior code; exchange mints session");
 
@@ -149,6 +161,11 @@ try {
   assert.ok(authOk, "auth_ok received");
   assert.ok(authOk.ticks.length >= 3, "replay ticks present");
   assert.equal(authOk.meta.alert.armed, true);
+  assert.equal(authOk.meta.alert.configured, true);
+  assert.equal(authOk.meta.alert.channels.webhook.proven, true,
+    "webhook armed only after successful delivery");
+  assert.equal(authOk.meta.alert.channels.email.configured, false);
+  assert.equal(authOk.meta.alert.channels.email.proven, false);
   assert.ok(authOk.meta.alert.last, "last alert visible in meta");
   assert.equal(authOk.meta.version, "testsha");
   assert.ok(authOk.session.expires_at > Date.now());
@@ -197,7 +214,20 @@ try {
   assert.equal(alerts.length, 6, "7th alert capped, queued not delivered");
   ok("alert hourly cap 6, excess queued");
 
+  // Stream body cap: oversized bodies 413 without buffering whole.
+  const big = await fetch(`${BASE}/ping/${INGEST}`, { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pad: "x".repeat(70000) }) });
+  assert.equal(big.status, 413);
+  const bigPair = await fetch(`${BASE}/pair-exchange`, { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: "x".repeat(5000) }) });
+  assert.equal(bigPair.status, 413);
+  ok("stream-capped bodies 413 (ingest + pair-exchange)");
+
   const at = await post(`/alert-test/${ADMIN}`);
+  assert.equal(at.json.channels.webhook.ok, true);
+  assert.equal(at.json.channels.email, null);
   assert.equal(at.status, 200);
   assert.equal(at.json.ok, true);
   assert.equal(at.json.status, 200);

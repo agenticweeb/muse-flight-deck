@@ -18,6 +18,14 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__", "venv", ".venv",
              "ts-spaces", "space-versions", "knowledge", ".ssh", ".aws", ".gnupg",
              "agents", ".wrangler", "tools", "space-inspections", "space_data"}
 AGENT_FIELDS = ("run_id", "phase", "step", "waiting_on", "state")
+# Kernel threads + one-shot shell tools: noise, not run signal.
+NOISE_COMM = re.compile(
+    r"^\[?(kworker|migration|cpuhp|ksoftirqd|rcu_|irq/|scsi_|kdevtmpfs|netns"
+    r"|khungtaskd|oom_reaper|writeback|kcompactd|ksmd|khugepaged|kintegrityd"
+    r"|kblockd|ata_sff|devfreq_wq|kstrp|kswapd|kthreadd|idle_inject|watchdog"
+    r"|ps|sleep|cat|head|tail|grep|sed|awk|tr|cut|date|stat|find|timeout|curl)\b",
+    re.I,
+)
 
 
 def clean_str(v, cap):
@@ -73,26 +81,47 @@ def script_of(pid):
 
 
 def procs(raw=None):
+    """Top processes, noise-filtered and grouped by comm+script: five
+    chrome helpers read as one row with summed CPU, not five rows."""
     try:
         out = raw or subprocess.run(
             ["ps", "-eo", "pid,pcpu,pmem,etime,state,comm", "--sort=-pcpu"],
             capture_output=True, text=True, timeout=2).stdout
     except Exception:
         return []
-    rows = []
-    for line in out.splitlines()[1:16]:
+    groups = {}
+    for line in out.splitlines()[1:41]:
         p = line.split(None, 5)
         if len(p) < 6:
             continue
-        comm = os.path.basename(p[5])[:40]
-        if DENY.search(comm):
+        # basename only for paths: kworker/0:1H must stay whole or the
+        # noise filter sees "0:1H" and lets kernel threads through.
+        comm = (os.path.basename(p[5]) if p[5].startswith("/") else p[5])[:40]
+        if DENY.search(comm) or NOISE_COMM.search(p[5]) or NOISE_COMM.search(comm):
             continue
         try:
-            rows.append({"pid": int(p[0]), "pcpu": float(p[1]), "pmem": float(p[2]),
-                         "etime": p[3][:20], "state": p[4][:4], "comm": comm,
-                         "script": script_of(p[0]) if raw is None else ""})
+            pid, pcpu, pmem = int(p[0]), float(p[1]), float(p[2])
         except ValueError:
             continue
+        script = script_of(pid) if raw is None else ""
+        key = (comm, script)
+        g = groups.get(key)
+        if g is None:
+            groups[key] = {"pid": pid, "pcpu": pcpu, "pmem": pmem,
+                           "etime": p[3][:20], "state": p[4][:4],
+                           "comm": comm, "script": script, "_n": 1}
+        else:
+            g["pcpu"] = round(g["pcpu"] + pcpu, 1)
+            g["pmem"] = round(g["pmem"] + pmem, 1)
+            g["_n"] += 1
+    # Zero-CPU groups (systemd, idle shells) are noise in a top-by-CPU panel.
+    rows = sorted((r for r in groups.values() if r["pcpu"] >= 0.1),
+                  key=lambda r: -r["pcpu"])[:12]
+    for r in rows:
+        n = r.pop("_n")
+        if n > 1:
+            r["script"] = (f"{r['script']} x{n}" if r["script"]
+                           else f"x{n} procs")[:40]
     return rows
 
 
@@ -206,9 +235,9 @@ def _repo_state_uncached(name):
     d = WS / name
     try:
         head = subprocess.run(["git", "-C", str(d), "rev-parse", "--short", "HEAD"],
-                              capture_output=True, text=True, timeout=3).stdout.strip()
+                              capture_output=True, text=True, timeout=2).stdout.strip()
         dirty = len(subprocess.run(["git", "-C", str(d), "status", "--porcelain"],
-                                   capture_output=True, text=True, timeout=3).stdout.splitlines())
+                                   capture_output=True, text=True, timeout=2).stdout.splitlines())
         return {"head": head[:40] or "api-tracked",
                 "dirty": dirty if head else sum(
                     1 for p in list(d.glob("*")) + list(d.glob("*/*"))
@@ -245,7 +274,7 @@ def snap(now=None):
         repos = {}
         for n, f in futs.items():
             try:
-                repos[n] = f.result(timeout=4)
+                repos[n] = f.result(timeout=2.5)
             except Exception:
                 repos[n] = {"head": None, "dirty": None}
     try:

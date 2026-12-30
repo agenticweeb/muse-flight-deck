@@ -16,8 +16,13 @@ a trust-strip footnote. DEGRADED and WAITING heroes state cause, threshold,
 and action; unknown status age and stale WAITING degrade instead of
 pretending. Silence shows "silent since" with absolute time + timezone.
 Trust and GitHub rows update in place (no per-second DOM rebuild) and wrap
-on mobile. Copy diagnostics, manual reconnect, expandable full history,
-tap-to-expand truncated cells, and labeled sparkline axes ship in the page.
+on mobile, with literal separators so wrapped facts stay separate. Panels
+update in place too: expanded cells, focus, and selection survive ticks.
+Copy diagnostics, manual reconnect, expandable full history, tap-or-keyboard
+(Enter/Space) expandable cells, a two-tap lock confirm, dual labeled
+sparkline scales (CPU auto-ceiling left, disk 0-100% right), and absolute
+times in EAT (Africa/Nairobi) ship in the page. GitHub rows state cause and
+action when stale, unreachable, or CI-failing.
 
 ## States
 
@@ -35,7 +40,9 @@ alarm, freezes timers).
 mint capped at 5 per 10min, minting invalidates any prior code). Open
 `/#pair=CODE` on the device, or type the code into the locked page: the
 fragment never reaches the server, the page exchanges it for a 7-day device
-session token (stored hashed in the DO). `?pair=` query codes are ignored on
+session token (stored hashed in the DO; exchange consumes the code with one
+atomic `DELETE ... RETURNING`, so concurrent exchanges mint one session).
+`?pair=` query codes are ignored on
 purpose; they leak into logs. Lock on the device revokes that session and
 closes its live socket; `POST /revoke-all/<ADMIN_SLUG>` revokes every
 session. Exchange is rate-limited per IP and globally. The old viewer token is retired: every session is a paired device with a
@@ -49,12 +56,24 @@ Alerts fire on VM silence and on transitions into `WAITING`, `DEGRADED`,
 `STALL_SUSPECTED`, `NO_DATA`, and `FORMATTER_FAILED`. Dedupe (30min/kind)
 and the 6/hour cap record only on successful delivery; failures land in a
 persistent outbox retried by the Durable Object alarm with backoff that
-honors `Retry-After`, and capped alerts queue instead of vanishing.
-`POST /alert-test/<ADMIN_SLUG>` test-fires and bypasses dedupe.
-Email fallback: set `OPTIONAL_ALERT_EMAIL` + `OPTIONAL_ALERT_FROM` Worker
-secrets to enable MailChannels delivery when the webhook fails. Proven
-2026-12-30: MailChannels returns HTTP 401 without an account and verified
-sending domain, so email stays off until Mystic provides a domain. The
+honors `Retry-After` (in-request sleep caps at 5s; the outbox owns long
+waits), capped alerts queue instead of vanishing, and after 12 attempts or
+24h an alert dead-letters: retry stops and the banner/trust strip show it.
+The banner and trust strip show outbox depth and next retry time (EAT).
+A channel counts armed only after a successful send; configured-but-failed
+reads NOT proven, with webhook and email statuses shown separately.
+`POST /alert-test/<ADMIN_SLUG>` test-fires, bypasses dedupe, and returns
+both channel statuses.
+Email fallback, two routes: the Cloudflare `send_email` binding
+(`SEND_EMAIL` in wrangler config) plus `ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM`
+Worker secrets, or MailChannels via `OPTIONAL_ALERT_EMAIL` +
+`OPTIONAL_ALERT_FROM`. Proven 2026-12-30: MailChannels returns HTTP 401
+without an account and verified sending domain. The send_email binding
+only delivers to a verified Email Routing destination from an onboarded
+sending domain; until Mystic verifies the destination address in
+Cloudflare Email Routing, email stays configured-unproven and the webhook
+carries alerts. Gotify (`/message` URL + app token) and self-hosted ntfy
+(`ntfy.*` host) webhooks also work. The
 Altare `/flight-alert` Telegram route in `altare/flight_alert.py` is the
 prepared fallback; its header lists the exact Mystic deploy gate. Relay upgrade stays optional: point the URL at the Telegram
 relay `/notify` and set `OPTIONAL_ALERT_AUTH` to `Bearer <RELAY_SECRET>`;
@@ -71,7 +90,10 @@ without touching the other, and admin routes fail closed when `ADMIN_SLUG`
 is unset. Server-side allowlist schema drops every field not named in
 `src/schema.ts`; the hook applies an expanded secret-name denylist before
 sending. Page ships with a per-response CSP nonce, no `unsafe-inline`,
-`connect-src 'self'`. Unauthenticated WebSockets are capped (8) and reaped
+`connect-src 'self'`. GitHub links pass an https://github.com allowlist on
+server and page. Request bodies stream with a hard cap (413 past it, never
+fully buffered). Rate rows sweep hourly so per-IP keys cannot accumulate.
+Unauthenticated WebSockets are capped (8) and reaped
 at their 5s auth deadline; session expiry is rechecked on every cast and
 frame. Unknown paths 404; `/favicon.ico` serves a real icon. Secrets live
 only as Worker secrets and in `~/.config/flight-deck/.env` on the VM.
@@ -79,8 +101,11 @@ only as Worker secrets and in `~/.config/flight-deck/.env` on the VM.
 ## Hook
 
 `scripts/install-hook.sh` installs `hooks/telemetry_format.py` and the hook
-script (chmod 700) into place; `scripts/install-hook.sh --check` fails on
-drift or wrong mode. The hook reads `INGEST_SLUG` from
+script (both chmod 700, atomic rename) into place and deletes a stale
+`flight-telemetry.sh` beside the live script; `--check` fails on drift,
+wrong mode, or a stale copy. Hook worst case is 13s (6 formatter + 3 curl
++ 1 sleep + 3 retry) inside the 15s script timeout. The process panel
+filters kernel/shell noise and groups duplicates (chrome x12 = one row). The hook reads `INGEST_SLUG` from
 `~/.config/flight-deck/.env` (chmod 600) at runtime and feeds it to curl via
 `-K -` stdin config, so the slug never appears in argv, the installed file,
 or the repo. The formatter runs in well under 1s with subprocess timeouts
@@ -113,8 +138,9 @@ License: MITNC-1.1 (LicenseRef-MITNC-1.1), source-available, NOT OSI Open Source
 
 ## Deploy gates (human, exact)
 
-CI deploy needs repo secrets `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`
+The deploy workflow is `workflow_dispatch` only and fails loudly when repo
+secrets `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` are missing
 (github.com/agenticweeb/muse-flight-deck > Settings > Secrets and variables >
-Actions). Until both exist the deploy job warns and skips, deploying nothing;
+Actions); push CI (`ci.yml`) stays green without them. Until both exist,
 the Worker ships via Cloudflare API with `BUILD_VERSION` stamped to the
 remote main SHA, verified on `/healthz`.

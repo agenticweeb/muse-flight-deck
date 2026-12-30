@@ -2,7 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import HTML from "./page.generated";
 import { sanitizeTick, deriveState, deriveReason, decideAlarm, progressSig, ALARM_S, type Tick } from "./schema";
 import { fetchGithub, parseRepos, GITHUB_CACHE_MS, type GithubRepo } from "./github";
-import { sendAlert, sendEmailAlert } from "./alert";
+import { sendAlert, sendEmailAlert, sendBindingEmail, isDeadLetter,
+  outboxBackoffMs, type AlertResult, type SendEmailBinding } from "./alert";
 
 interface Env {
   FLIGHT: DurableObjectNamespace<FlightRecorderDO>;
@@ -13,8 +14,13 @@ interface Env {
     OPTIONAL_ALERT_URL?: string; OPTIONAL_ALERT_AUTH?: string;
   /** MailChannels email fallback; both set or channel stays off. Secrets. */
   OPTIONAL_ALERT_EMAIL?: string; OPTIONAL_ALERT_FROM?: string;
+  /** Cloudflare send_email binding + verified destination. Binding alone
+   *  never arms email: both addresses set AND a successful send required. */
+  SEND_EMAIL?: SendEmailBinding;
+  ALERT_EMAIL_TO?: string; ALERT_EMAIL_FROM?: string;
   /** Test/deploy overrides, clamped; unset in prod. */
   ALARM_S_OVERRIDE?: string; ALERT_CAP_OVERRIDE?: string;
+  OUTBOX_ATTEMPTS_OVERRIDE?: string;
   GITHUB_WATCH_REPO?: string; BUILD_VERSION?: string;
 }
 const SESSION_TTL_MS = 7 * 86400_000;
@@ -49,7 +55,12 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
     "Strict-Transport-Security": HSTS, "X-Content-Type-Options": "nosniff" },
 });
 
-interface AlertLast { ok: boolean; attempts: number; status: number | null; at: number; kind: string; test?: boolean; channel?: string }
+interface ChannelStatus { configured: boolean; proven: boolean; ok: boolean | null;
+  status: number | null; at: number | null; attempts: number; error?: string }
+interface AlertLast { ok: boolean; attempts: number; status: number | null; at: number;
+  kind: string; test?: boolean; channel?: string;
+  channels?: { webhook: ChannelStatus | null; email: ChannelStatus | null } }
+interface DeadLetter { kind: string; attempts: number; at: number; status: number | null }
 interface OutboxItem { kind: string; text: string; attempts: number; next_at: number; first_at: number }
 
 export class FlightRecorderDO extends DurableObject<Env> {
@@ -63,7 +74,8 @@ export class FlightRecorderDO extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, exp INTEGER, created INTEGER, revoked INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS rate(k TEXT, ts INTEGER);
-      CREATE INDEX IF NOT EXISTS rate_k_ts ON rate(k, ts);`);
+      CREATE INDEX IF NOT EXISTS rate_k_ts ON rate(k, ts);
+      CREATE INDEX IF NOT EXISTS rate_ts ON rate(ts);`);
     const cols = [...ctx.storage.sql.exec("PRAGMA table_info(pairs)")] as any[];
     if (cols.length && !cols.some((c) => c.name === "code_hash")) {
       ctx.storage.sql.exec("DROP TABLE pairs; CREATE TABLE pairs(code_hash TEXT PRIMARY KEY, exp INTEGER)");
@@ -102,18 +114,64 @@ export class FlightRecorderDO extends DurableObject<Env> {
   private outboxSet(items: OutboxItem[]) {
     this.metaSet("alert_outbox", JSON.stringify(items.slice(-20)));
   }
-  private emailArmed(): boolean {
-    return Boolean(this.env.OPTIONAL_ALERT_EMAIL && this.env.OPTIONAL_ALERT_FROM);
+  private emailConfigured(): boolean {
+    return Boolean((this.env.SEND_EMAIL && this.env.ALERT_EMAIL_TO && this.env.ALERT_EMAIL_FROM)
+      || (this.env.OPTIONAL_ALERT_EMAIL && this.env.OPTIONAL_ALERT_FROM));
+  }
+  private alertConfigured(): boolean {
+    return Boolean(this.env.OPTIONAL_ALERT_URL) || this.emailConfigured();
+  }
+  /** Per-channel proof. A channel counts armed ONLY after a successful
+   *  send; configured-but-failed (MailChannels 401, unverified send_email
+   *  destination) reads configured/unproven, never armed. */
+  private channelStatuses(): { webhook: ChannelStatus; email: ChannelStatus } {
+    let saved: any = {};
+    try { saved = JSON.parse(this.metaGet("alert_channels") || "{}"); } catch { saved = {}; }
+    const mk = (configured: boolean, v: any): ChannelStatus => ({
+      configured,
+      proven: Boolean(configured && v?.ok),
+      ok: v && typeof v.ok === "boolean" ? v.ok : null,
+      status: v?.status ?? null, at: v?.at ?? null,
+      attempts: Number(v?.attempts || 0),
+      ...(v?.error ? { error: String(v.error).slice(0, 160) } : {}),
+    });
+    return { webhook: mk(Boolean(this.env.OPTIONAL_ALERT_URL), saved.webhook),
+             email: mk(this.emailConfigured(), saved.email) };
+  }
+  private recordChannels(tried: { webhook: AlertResult | null; email: AlertResult | null }) {
+    let saved: any = {};
+    try { saved = JSON.parse(this.metaGet("alert_channels") || "{}"); } catch { saved = {}; }
+    const now = Date.now();
+    for (const k of ["webhook", "email"] as const) {
+      const r = tried[k];
+      if (r) saved[k] = { ok: r.ok, status: r.status, at: now, attempts: r.attempts,
+        ...(r.error ? { error: r.error } : {}) };
+    }
+    this.metaSet("alert_channels", JSON.stringify(saved));
+  }
+  private deadDue(attempts: number, firstAt: number, now: number): boolean {
+    const n = Number(this.env.OUTBOX_ATTEMPTS_OVERRIDE);
+    const max = Number.isFinite(n) && n >= 2 ? Math.min(n, 12) : undefined;
+    return max ? attempts >= max || isDeadLetter(0, firstAt, now)
+               : this.deadDue(attempts, firstAt, now);
+  }
+  private deadLetter(): DeadLetter | null {
+    try { const d = JSON.parse(this.metaGet("alert_dead") || "null");
+      return d && d.kind ? d : null; } catch { return null; }
   }
   /** Transparency block the page renders verbatim: build, alert, github age. */
   private metaBlock() {
     return {
       server_ts: Date.now(),
       version: this.env.BUILD_VERSION || "dev",
-      alert: { armed: Boolean(this.env.OPTIONAL_ALERT_URL) || this.emailArmed(),
-        channels: { webhook: Boolean(this.env.OPTIONAL_ALERT_URL), email: this.emailArmed() },
+      alert: { configured: this.alertConfigured(),
+        armed: (() => { const c = this.channelStatuses();
+          return c.webhook.proven || c.email.proven; })(),
+        channels: this.channelStatuses(),
         last: this.alertLast(),
-        outbox: this.outbox().map((o) => ({ kind: o.kind, attempts: o.attempts, next_at: o.next_at })) },
+        dead: this.deadLetter(),
+        outbox: this.outbox().map((o) => ({ kind: o.kind, attempts: o.attempts,
+          next_at: o.next_at, first_at: o.first_at })) },
       github_at: Number(this.metaGet("github_at") || 0) || null,
       silent_since: Number(this.metaGet("silent_since") || 0) || null,
     };
@@ -156,6 +214,13 @@ export class FlightRecorderDO extends DurableObject<Env> {
   }
   private rateCount(key: string, windowMs: number): number {
     const now = Date.now();
+    // Global sweep (throttled 1/min): per-IP exchange keys would otherwise
+    // accumulate forever; scoped deletes only touch the queried key.
+    if (now - Number(this.metaGet("rate_sweep_at") || 0) > 60_000) {
+      this.metaSet("rate_sweep_at", String(now));
+      this.ctx.storage.sql.exec("DELETE FROM rate WHERE ts<?", now - 3600_000);
+      this.ctx.storage.sql.exec("DELETE FROM pairs WHERE exp<?", now);
+    }
     // Scoped delete: one key's window must never erase another key's rows
     // (a 10min pair-mint sweep used to wipe the 1h alert cap).
     this.ctx.storage.sql.exec("DELETE FROM rate WHERE k=? AND ts<?", key, now - windowMs);
@@ -170,18 +235,47 @@ export class FlightRecorderDO extends DurableObject<Env> {
     this.rateRecord(key);
     return false;
   }
-  /** One delivery attempt across channels: webhook first, email fallback. */
+  private async deliverEmail(text: string): Promise<AlertResult> {
+    if (this.env.SEND_EMAIL && this.env.ALERT_EMAIL_TO && this.env.ALERT_EMAIL_FROM) {
+      return sendBindingEmail(this.env.SEND_EMAIL,
+        this.env.ALERT_EMAIL_TO, this.env.ALERT_EMAIL_FROM, text);
+    }
+    return sendEmailAlert(this.env.OPTIONAL_ALERT_EMAIL!, this.env.OPTIONAL_ALERT_FROM!, text);
+  }
+  /** One delivery attempt across channels: webhook first, email fallback.
+   *  Both channel results return + persist, so the deck shows webhook AND
+   *  email status instead of whichever happened to run last. */
   private async deliverAlert(text: string) {
+    const tried: { webhook: AlertResult | null; email: AlertResult | null } =
+      { webhook: null, email: null };
+    let result: AlertResult & { channel: string };
     if (this.env.OPTIONAL_ALERT_URL) {
       const r = await sendAlert(this.env.OPTIONAL_ALERT_URL, this.env.OPTIONAL_ALERT_AUTH, text);
-      if (r.ok || !this.emailArmed()) return { ...r, channel: "webhook" };
-      const e = await sendEmailAlert(this.env.OPTIONAL_ALERT_EMAIL!, this.env.OPTIONAL_ALERT_FROM!, text);
-      return e.ok ? e : { ...r, channel: "webhook+email" };
+      tried.webhook = r;
+      if (r.ok || !this.emailConfigured()) {
+        result = { ...r, channel: "webhook" };
+      } else {
+        const e = await this.deliverEmail(text);
+        tried.email = e;
+        result = e.ok ? { ...e, channel: "webhook+email" }
+          : { ...r, channel: "webhook+email",
+              retryAfterMs: e.retryAfterMs ?? r.retryAfterMs };
+      }
+    } else if (this.emailConfigured()) {
+      const e = await this.deliverEmail(text);
+      tried.email = e;
+      result = { ...e, channel: "email" };
+    } else {
+      result = { ok: false, attempts: 0, status: null, retryAfterMs: null, channel: "none" };
     }
-    if (this.emailArmed()) {
-      return sendEmailAlert(this.env.OPTIONAL_ALERT_EMAIL!, this.env.OPTIONAL_ALERT_FROM!, text);
-    }
-    return { ok: false, attempts: 0, status: null, retryAfterMs: null, channel: "none" };
+    this.recordChannels(tried);
+    const snap = (r: AlertResult | null, configured: boolean): ChannelStatus | null =>
+      r ? { configured, proven: r.ok, ok: r.ok, status: r.status, at: Date.now(),
+            attempts: r.attempts, ...(r.error ? { error: r.error } : {}) } : null;
+    return { ...result, channels: {
+      webhook: snap(tried.webhook, Boolean(this.env.OPTIONAL_ALERT_URL)),
+      email: snap(tried.email, this.emailConfigured()),
+    } };
   }
   /** Keep the DO alarm at the earliest of silence deadline / outbox retry. */
   private async scheduleAlarm() {
@@ -192,8 +286,16 @@ export class FlightRecorderDO extends DurableObject<Env> {
       (m, o) => (m === null || o.next_at < m ? o.next_at : m), null);
     const d = decideAlarm({ state, lastTickMs: lastTick, nowMs: now,
       alarmS: this.alarmS(), outboxNextMs: next });
-    if (d.action === "cancel" || d.nextAt === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(Math.max(d.nextAt, now + 250));
+    if (d.action === "cancel" || d.nextAt === null) {
+      await this.ctx.storage.deleteAlarm();
+    } else {
+      const target = Math.max(d.nextAt, now + 250);
+      // Never push an existing earlier alarm later: every heartbeat
+      // reschedules, and a floor past the heartbeat interval starved
+      // the outbox retry forever. An early alarm re-decides on fire.
+      const existing = await this.ctx.storage.getAlarm();
+      if (!existing || target < existing) await this.ctx.storage.setAlarm(target);
+    }
   }
   /**
    * Alert with dedupe + cap. Dedupe and the hourly cap record ONLY on
@@ -201,29 +303,46 @@ export class FlightRecorderDO extends DurableObject<Env> {
    * Failures land in a persistent outbox, retried by the DO alarm with
    * backoff honoring Retry-After. alert-test bypasses dedupe/cap/outbox.
    */
-  private async fireAlert(kind: string, text: string, opts: { test?: boolean } = {}) {
-    if (!this.env.OPTIONAL_ALERT_URL && !this.emailArmed()) {
+  private async fireAlert(kind: string, text: string,
+    opts: { test?: boolean; fromOutbox?: boolean } = {}) {
+    if (!this.alertConfigured()) {
       return { ok: false, attempts: 0, status: null, skipped: "not-armed" };
     }
     const now = Date.now();
-    if (!opts.test) {
+    if (!opts.test && !opts.fromOutbox) {
       let seen: Record<string, number> = {};
       try { seen = JSON.parse(this.metaGet("alert_seen") || "{}"); } catch { seen = {}; }
       if (now - (seen[kind] || 0) < ALERT_DEDUPE_MS) {
+        // Already delivered inside the window: any queued copy is stale.
+        // Removing it breaks the dedupe->alarm->dedupe spin loop.
+        this.outboxSet(this.outbox().filter((o) => o.kind !== kind));
+        await this.scheduleAlarm();
         return { ok: true, attempts: 0, status: null, skipped: "deduped" };
       }
-      if (this.rateCount("alert:global", 3600_000) >= this.alertCap()) {
-        // Cap is a delivery limit, not a loss: queue for after the window.
+    }
+    if (!opts.test && this.rateCount("alert:global", 3600_000) >= this.alertCap()) {
+      // Cap is a delivery limit, not a loss: queue for after the window.
+      // Attempts/first_at survive re-queue, else dead-letter never trips.
+      const prev = this.outbox().find((o) => o.kind === kind);
+      const attempts = prev?.attempts || 0;
+      if (this.deadDue(attempts, prev?.first_at || now, now)) {
+        this.metaSet("alert_dead", JSON.stringify(
+          { kind, attempts, at: now, status: null } satisfies DeadLetter));
+        this.outboxSet(this.outbox().filter((o) => o.kind !== kind));
+      } else {
         this.outboxSet([...this.outbox().filter((o) => o.kind !== kind),
-          { kind, text, attempts: 0, next_at: now + 600_000, first_at: now }]);
-        await this.scheduleAlarm();
-        return { ok: false, attempts: 0, status: null, skipped: "capped-queued" };
+          { kind, text, attempts, next_at: now + 600_000,
+            first_at: prev?.first_at || now }]);
       }
+      this.cast({ type: "meta", meta: this.metaBlock() });
+      await this.scheduleAlarm();
+      return { ok: false, attempts: 0, status: null, skipped: "capped-queued" };
     }
     const r = await this.deliverAlert(text);
     this.metaSet("alert_last", JSON.stringify(
       { ok: r.ok, attempts: r.attempts, status: r.status, channel: r.channel,
-        at: now, kind, ...(opts.test ? { test: true } : {}) }));
+        channels: r.channels, at: now, kind,
+        ...(opts.test ? { test: true } : {}) } satisfies AlertLast));
     if (r.ok && !opts.test) {
       let seen: Record<string, number> = {};
       try { seen = JSON.parse(this.metaGet("alert_seen") || "{}"); } catch { seen = {}; }
@@ -231,12 +350,22 @@ export class FlightRecorderDO extends DurableObject<Env> {
       this.metaSet("alert_seen", JSON.stringify(seen));
       this.rateRecord("alert:global");
       this.outboxSet(this.outbox().filter((o) => o.kind !== kind));
+      if (this.deadLetter()?.kind === kind) this.metaSet("alert_dead", "null");
     } else if (!r.ok && !opts.test) {
       const prev = this.outbox().find((o) => o.kind === kind);
       const attempts = (prev?.attempts || 0) + 1;
-      const backoff = r.retryAfterMs ?? Math.min(60_000 * 2 ** attempts, 900_000);
-      this.outboxSet([...this.outbox().filter((o) => o.kind !== kind),
-        { kind, text, attempts, next_at: now + backoff, first_at: prev?.first_at || now }]);
+      const firstAt = prev?.first_at || now;
+      if (this.deadDue(attempts, firstAt, now)) {
+        // Dead-letter: stop retrying, surface it, keep the evidence.
+        this.metaSet("alert_dead", JSON.stringify(
+          { kind, attempts, at: now, status: r.status } satisfies DeadLetter));
+        this.outboxSet(this.outbox().filter((o) => o.kind !== kind));
+      } else {
+        this.outboxSet([...this.outbox().filter((o) => o.kind !== kind),
+          { kind, text, attempts,
+            next_at: now + outboxBackoffMs(attempts, r.retryAfterMs),
+            first_at: firstAt }]);
+      }
     }
     this.cast({ type: "meta", meta: this.metaBlock() });
     if (!opts.test) await this.scheduleAlarm();
@@ -246,10 +375,16 @@ export class FlightRecorderDO extends DurableObject<Env> {
   private async drainOutbox() {
     const now = Date.now();
     for (const item of this.outbox().filter((o) => o.next_at <= now)) {
-      // Bypass the dedupe window check inside fireAlert by clearing seen:
-      // the outbox entry itself is the retry authorization. Cap still holds
-      // because fireAlert re-queues when capped.
-      await this.fireAlert(item.kind, item.text);
+      if (!this.outbox().some((o) => o.kind === item.kind)) continue;
+      if (this.deadDue(item.attempts, item.first_at, now)) {
+        this.metaSet("alert_dead", JSON.stringify(
+          { kind: item.kind, attempts: item.attempts, at: now, status: null }));
+        this.outboxSet(this.outbox().filter((o) => o.kind !== item.kind));
+        continue;
+      }
+      // fromOutbox: the queue entry is the retry authorization, so dedupe
+      // must not swallow it. Cap still holds (fireAlert re-queues).
+      await this.fireAlert(item.kind, item.text, { fromOutbox: true });
     }
   }
 
@@ -331,9 +466,11 @@ export class FlightRecorderDO extends DurableObject<Env> {
       try { b = await req.json(); } catch { return json({ error: "bad" }, 400); }
       const code = String(b?.code || "").trim().toUpperCase().replace(/[\s-]/g, "");
       const codeHash = await sha256Hex(code);
+      // Atomic consume: DELETE..RETURNING in one statement. SELECT-then-
+      // DELETE let two concurrent exchanges both read the row and both
+      // mint sessions from one single-use code.
       const row = [...this.ctx.storage.sql.exec(
-        "SELECT exp FROM pairs WHERE code_hash=?", codeHash)][0] as any;
-      this.ctx.storage.sql.exec("DELETE FROM pairs WHERE code_hash=?", codeHash);
+        "DELETE FROM pairs WHERE code_hash=? RETURNING exp", codeHash)][0] as any;
       if (!row || Number(row.exp) < now) return json({ error: "invalid or expired code" }, 401);
       const token = randomToken(32);
       const exp = now + SESSION_TTL_MS;
@@ -367,7 +504,7 @@ export class FlightRecorderDO extends DurableObject<Env> {
     }
 
     if (u.pathname === "/alert-test") {
-      if (!this.env.OPTIONAL_ALERT_URL && !this.emailArmed()) return json({ ok: false, configured: false });
+      if (!this.alertConfigured()) return json({ ok: false, configured: false });
       const r = await this.fireAlert("test", "Flight Deck: test alert (watchdog wiring check)", { test: true });
       return json({ configured: true, ...r });
     }
@@ -480,6 +617,28 @@ export class FlightRecorderDO extends DurableObject<Env> {
   }
 }
 
+/** Stream-capped body read: buffering the whole body before the length
+ *  check meant the cap never bounded memory. Cancel past the cap. */
+async function readBodyCapped(req: Request, cap: number): Promise<string | null> {
+  const declared = Number(req.headers.get("content-length") || 0);
+  if (declared > cap) return null;
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > cap) { await reader.cancel().catch(() => undefined); return null; }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
+  return new TextDecoder().decode(buf);
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const u = new URL(req.url);
@@ -497,8 +656,8 @@ export default {
     }
     if (u.pathname.startsWith("/ping/")) {
       if (!(await slugOk("/ping/", env.INGEST_SLUG))) return json({ error: "nf" }, 404);
-      const body = await req.text();
-      if (body.length > 65536) return json({ error: "too big" }, 413);
+      const body = await readBodyCapped(req, 65536);
+      if (body === null) return json({ error: "too big" }, 413);
       try { JSON.parse(body); } catch { return json({ error: "bad json" }, 400); }
       return stub().fetch(new Request("https://do/ingest", { method: "POST", body }));
     }
@@ -515,16 +674,16 @@ export default {
       return stub().fetch(new Request("https://do/alert-test", { method: "POST" }));
     }
     if (u.pathname === "/pair-exchange" && req.method === "POST") {
-      const body = await req.text();
-      if (body.length > 4096) return json({ error: "too big" }, 413);
+      const body = await readBodyCapped(req, 4096);
+      if (body === null) return json({ error: "too big" }, 413);
       return stub().fetch(new Request("https://do/pair-exchange", {
         method: "POST", body,
         headers: { "x-fd-ip": req.headers.get("cf-connecting-ip") || "unknown" },
       }));
     }
     if (u.pathname === "/revoke" && req.method === "POST") {
-      const body = await req.text();
-      if (body.length > 4096) return json({ error: "too big" }, 413);
+      const body = await readBodyCapped(req, 4096);
+      if (body === null) return json({ error: "too big" }, 413);
       return stub().fetch(new Request("https://do/revoke", { method: "POST", body }));
     }
     if (u.pathname === "/ws") return stub().fetch(req);

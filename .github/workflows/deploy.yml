@@ -1,6 +1,9 @@
 name: deploy
+# Manual only: push-triggered deploy skipped green when secrets were
+# missing, hiding that nothing deployed. A manual run means intent, so
+# missing secrets fail loudly. Push CI stays green via ci.yml alone.
 on:
-  push: { branches: [main] }
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -18,13 +21,11 @@ jobs:
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::warning::Deploy SKIPPED: CLOUDFLARE_API_TOKEN and/or CLOUDFLARE_ACCOUNT_ID repo secrets missing. Nothing deployed by this run; Worker deploys via Cloudflare API until Mystic adds both secrets in repo Settings > Secrets and variables > Actions."
-            echo "## Deploy skipped" >> "$GITHUB_STEP_SUMMARY"
-            echo "Missing CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID repo secrets. This run deployed nothing." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Deploy FAILED: CLOUDFLARE_API_TOKEN and/or CLOUDFLARE_ACCOUNT_ID repo secrets missing. Add both in repo Settings > Secrets and variables > Actions, then re-run. Nothing deployed."
+            echo "## Deploy failed: missing secrets" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
       - if: steps.gate.outputs.skip != 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - if: steps.gate.outputs.skip != 'true'

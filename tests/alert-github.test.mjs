@@ -132,3 +132,66 @@ test("email channel posts MailChannels shape, 401 is failure not crash", async (
   assert.match(seen.url, /mailchannels/);
   assert.equal(JSON.parse(seen.init.body).personalizations[0].to[0].email, "to@example.com");
 });
+
+import { isGotify, sendBindingEmail, isDeadLetter, outboxBackoffMs,
+  RETRY_SLEEP_CAP_MS } from "../src/alert.ts";
+import { safeGithubHref } from "../src/github.ts";
+
+test("Retry-After sleep caps at 5s, full value returns for outbox", async () => {
+  const sleeps = [];
+  const limited = async () => ({ ok: false, status: 429,
+    headers: { get: () => "900" } });
+  const r = await sendAlert("https://ntfy.sh/t", undefined, "hi", limited,
+    async (ms) => sleeps.push(ms));
+  assert.equal(r.ok, false);
+  assert.deepEqual(sleeps, [RETRY_SLEEP_CAP_MS, RETRY_SLEEP_CAP_MS]);
+  assert.equal(r.retryAfterMs, 900_000);
+});
+
+test("gotify channel: /message shape + X-Gotify-Key, self-host ntfy", async () => {
+  let seen;
+  const cap = async (url, init) => { seen = init; return { ok: true, status: 200 }; };
+  assert.equal(isGotify("https://gotify.example/message"), true);
+  assert.equal(isNtfy("https://ntfy.example.com/topic"), true);
+  await sendAlert("https://gotify.example/message", "app-token", "VM silent", cap, noSleep);
+  assert.equal(seen.headers["X-Gotify-Key"], "app-token");
+  assert.equal(JSON.parse(seen.body).message, "VM silent");
+  await sendAlert("https://ntfy.example.com/topic", undefined, "hi", cap, noSleep);
+  assert.equal(seen.body, "hi");
+});
+
+test("send_email binding: resolve is ok, throw is recorded failure", async () => {
+  let msg;
+  const okBinding = { send: async (m) => { msg = m; } };
+  const r1 = await sendBindingEmail(okBinding, "to@example.com", "from@example.com", "alert");
+  assert.equal(r1.ok, true); assert.equal(r1.status, 200); assert.equal(msg.to, "to@example.com");
+  const badBinding = { send: async () => { throw new Error("destination not verified"); } };
+  const r2 = await sendBindingEmail(badBinding, "to@example.com", "from@example.com", "alert");
+  assert.equal(r2.ok, false); assert.match(r2.error, /not verified/);
+});
+
+test("outbox dead-letter + backoff floor/cap", () => {
+  assert.equal(isDeadLetter(12, Date.now(), Date.now()), true);
+  assert.equal(isDeadLetter(3, Date.now() - 25 * 3600_000, Date.now()), true);
+  assert.equal(isDeadLetter(3, Date.now(), Date.now()), false);
+  assert.equal(outboxBackoffMs(1, 0), 2000);
+  assert.equal(outboxBackoffMs(1, 900_000), 900_000);
+  assert.equal(outboxBackoffMs(20, null), 900_000);
+});
+
+test("github href allowlist kills javascript:/lookalike, keeps github.com", () => {
+  assert.equal(safeGithubHref("javascript:alert(1)", "https://github.com/a/b"),
+    "https://github.com/a/b");
+  assert.equal(safeGithubHref("https://github.com.evil.example/x", "fb"), "fb");
+  assert.equal(safeGithubHref("https://github.com/a/b/commit/abc", "fb"),
+    "https://github.com/a/b/commit/abc");
+  const shaped = shapeRepo("a/b",
+    [{ sha: "abcdef1234", html_url: "javascript:alert(1)",
+       commit: { message: "m" } }],
+    { workflow_runs: [{ name: "ci", status: "completed", conclusion: "failure",
+                        html_url: "data:text/html,x" }] });
+  assert.match(shaped.commit_url, /^https:\/\/github\.com\//);
+  assert.match(shaped.actions_url, /^https:\/\/github\.com\//);
+  assert.match(shaped.reason, /cause: latest Actions run failure/);
+  assert.match(shaped.action, /action: open the Actions run/);
+});

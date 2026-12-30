@@ -30,6 +30,7 @@ const wrangler = spawn("node_modules/.bin/wrangler",
    "--persist-to", `/tmp/fd-alarm-test-${process.pid}`,
    "--var", `INGEST_SLUG:${INGEST}`, "--var", `ADMIN_SLUG:${ADMIN}`,
    "--var", "BUILD_VERSION:testsha", "--var", "ALARM_S_OVERRIDE:2",
+   "--var", "OUTBOX_ATTEMPTS_OVERRIDE:2",
    "--var", `OPTIONAL_ALERT_URL:${stubUrl}`],
   { detached: true, cwd: new URL("..", import.meta.url).pathname,
     env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" },
@@ -91,6 +92,20 @@ try {
     await waitFor(() => alerts.some((a) => /NO_DATA/.test(a)), "outbox retry delivery");
   } finally { clearInterval(heartbeat); }
   ok("failed alert queued in outbox, Retry-After retry delivers (no dedupe swallow)");
+
+  // Dead-letter: formatter alert fails twice (override max 2), then stops
+  // retrying even after the channel recovers; meta carries the evidence.
+  stubMode = "fail400ra";
+  await post(`/ping/${INGEST}`, { formatter: "failed", ts: Math.floor(Date.now() / 1000) });
+  const hb2 = setInterval(() =>
+    post(`/ping/${INGEST}`, { formatter: "failed", ts: Math.floor(Date.now() / 1000) }), 900);
+  await sleep(6000); // attempt 1 + outbox retry (Retry-After 2) = dead
+  stubMode = "ok";
+  await sleep(4000);
+  clearInterval(hb2);
+  assert.ok(!alerts.some((a) => /formatter/i.test(a)),
+    "dead-lettered alert does not retry after channel recovers");
+  ok("outbox dead-letter after max attempts, no infinite retry");
 
   // Close codes distinguish: bad auth 4001, frame cap 4009, revoke-all 4003.
   assert.equal(await wsCloseCode((ws) =>

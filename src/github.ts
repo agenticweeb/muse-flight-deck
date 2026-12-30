@@ -9,8 +9,10 @@ export interface GithubRepo {
   fetched_at?: number | null;
   /** ms epoch of the head commit */
   commit_at?: number | null;
-  /** why this row is stale/unreachable, plain text */
+  /** why this row is stale/unreachable/failing, plain text (cause) */
   reason?: string;
+  /** what Mystic should do about it, plain text */
+  action?: string;
   repo_url?: string; commit_url?: string; actions_url?: string;
 }
 export const GITHUB_CACHE_MS = 120_000;
@@ -20,6 +22,17 @@ export const DEFAULT_REPOS =
 export function parseRepos(csv: string | undefined): string[] {
   return (csv || DEFAULT_REPOS).split(",").map((x) => x.trim())
     .filter((x) => /^[\w-]+\/[\w.-]+$/.test(x) && !x.includes("..")).slice(0, 6);
+}
+
+/** href allowlist: API html_url is untrusted input. Only https://github.com
+ *  links reach the page; anything else (javascript:, data:, lookalike
+ *  hosts) falls back to a constructed github.com URL. */
+export function safeGithubHref(url: unknown, fallback: string): string {
+  if (typeof url !== "string") return fallback;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "github.com" ? u.href : fallback;
+  } catch { return fallback; }
 }
 
 export function shapeRepo(repo: string, commits: unknown, runs: unknown): GithubRepo {
@@ -34,12 +47,14 @@ export function shapeRepo(repo: string, commits: unknown, runs: unknown): Github
     ok: Boolean(c),
     fetched_at: Date.now(),
     commit_at: Number.isFinite(commitMs) ? commitMs : null,
-    reason: "",
+    reason: run?.conclusion === "failure" || run?.conclusion === "timed_out"
+      ? `cause: latest Actions run ${run.conclusion}` : "",
+    action: run?.conclusion === "failure" || run?.conclusion === "timed_out"
+      ? "action: open the Actions run and read the failing step" : "",
     repo_url: `https://github.com/${repo}`,
-    commit_url: typeof c?.html_url === "string" ? c.html_url
-      : (c?.sha ? `https://github.com/${repo}/commit/${c.sha}` : `https://github.com/${repo}`),
-    actions_url: typeof run?.html_url === "string" ? run.html_url
-      : `https://github.com/${repo}/actions`,
+    commit_url: safeGithubHref(c?.html_url,
+      c?.sha ? `https://github.com/${repo}/commit/${c.sha}` : `https://github.com/${repo}`),
+    actions_url: safeGithubHref(run?.html_url, `https://github.com/${repo}/actions`),
   };
 }
 
@@ -92,7 +107,9 @@ export async function fetchGithub(
       if (commits.etag) etags[cUrl] = commits.etag;
       if (runs.etag) etags[rUrl] = runs.etag;
       if (commits.notModified && runs.notModified && prev) {
-        return { ...prev, stale: false, fetched_at: Date.now(), reason: "" };
+        return { ...prev, stale: false, fetched_at: Date.now(),
+          reason: prev.reason?.startsWith("cause: latest") ? prev.reason : "",
+          action: prev.reason?.startsWith("cause: latest") ? prev.action : "" };
       }
       const shaped = shapeRepo(
         repo,
@@ -111,9 +128,13 @@ export async function fetchGithub(
       const reason = e instanceof Error && /github \d+/.test(e.message)
         ? `GitHub ${e.message.replace("github ", "HTTP ")}`
         : "network/timeout reaching GitHub";
-      if (prev && prev.ok) return { ...prev, stale: true, reason: `refresh failed: ${reason}` };
+      if (prev && prev.ok) return { ...prev, stale: true,
+        reason: `cause: refresh failed (${reason}); last good row shown`,
+        action: "action: wait for the next 2min refresh; if it persists, open the repo on GitHub" };
       return { repo, sha: "", msg: "", actions: "unreachable", ok: false,
-        fetched_at: null, commit_at: null, reason,
+        fetched_at: null, commit_at: null,
+        reason: `cause: ${reason}; repo never fetched successfully`,
+        action: "action: check the repo name exists and GitHub is reachable; open the repo link",
         repo_url: `https://github.com/${repo}`,
         commit_url: `https://github.com/${repo}`,
         actions_url: `https://github.com/${repo}/actions` };

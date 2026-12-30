@@ -88,3 +88,15 @@ test("decideAlarm: DONE cancels, outbox survives DONE, silence fires", () => {
   assert.equal(decideAlarm({ state: "ACTIVE", lastTickMs: 0, nowMs: 151_000 }).action, "silence");
   assert.equal(decideAlarm({ state: "ACTIVE", lastTickMs: 0, nowMs: 1000 }).nextAt, 150_000);
 });
+
+test("noise processes filtered server-side", () => {
+  const t = sanitizeTick({ agent: { run_id: "r", state: "running", status_age_s: 1 },
+    processes: [
+      { pid: 1, pcpu: 5, comm: "python3", script: "x.py" },
+      { pid: 2, pcpu: 1, comm: "kworker/0:1H" },
+      { pid: 3, pcpu: 1, comm: "migration/2" },
+      { pid: 4, pcpu: 1, comm: "ps" },
+      { pid: 5, pcpu: 1, comm: "curl" },
+    ] });
+  assert.deepEqual(t.processes.map((p) => p.comm), ["python3"]);
+});
