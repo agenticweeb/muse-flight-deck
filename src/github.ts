@@ -68,10 +68,10 @@ async function getJson(
       "User-Agent": "muse-flight-deck", Accept: "application/vnd.github+json",
       ...(etag ? { "If-None-Match": etag } : {}),
     },
-    signal: AbortSignal.timeout(4000),
+    signal: AbortSignal.timeout(9000),
   });
   if (r.status === 304) return { data: null, etag: etag ?? null, notModified: true };
-  if (!r.ok) throw new Error(`github ${r.status}`);
+  if (!r.ok) throw new Error(`github ${r.status} ${(await r.text()).slice(0,80)}`);
   return { data: await r.json(), etag: r.headers?.get?.("etag") ?? null, notModified: false };
 }
 
