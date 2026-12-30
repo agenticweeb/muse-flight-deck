@@ -160,7 +160,7 @@ export class FlightRecorderDO extends DurableObject<Env> {
     const n = Number(this.env.OUTBOX_ATTEMPTS_OVERRIDE);
     const max = Number.isFinite(n) && n >= 2 ? Math.min(n, 12) : undefined;
     return max ? attempts >= max || isDeadLetter(0, firstAt, now)
-               : this.deadDue(attempts, firstAt, now);
+               : isDeadLetter(attempts, firstAt, now);
   }
   private deadLetter(): DeadLetter | null {
     try { const d = JSON.parse(this.metaGet("alert_dead") || "null");
@@ -412,15 +412,20 @@ export class FlightRecorderDO extends DurableObject<Env> {
       try { raw = await req.json(); } catch { return json({ error: "bad json" }, 400); }
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return json({ error: "bad body" }, 400);
       const tick: Tick = sanitizeTick(raw);
+      // Multi-run isolation: progress/state keyed per run_id so parallel
+      // runs cannot reset each other's stall clock or swallow transitions.
+      const runKey = (tick.agent.run_id || "unknown").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64);
       const sig = progressSig(tick);
-      let lastProgress = Number(this.metaGet("last_progress") || 0);
-      if (this.metaGet("progress_sig") !== sig || !lastProgress) {
-        this.metaSet("progress_sig", sig);
+      let lastProgress = Number(this.metaGet(`last_progress:${runKey}`) || 0);
+      if (this.metaGet(`progress_sig:${runKey}`) !== sig || !lastProgress) {
+        this.metaSet(`progress_sig:${runKey}`, sig);
         lastProgress = now;
-        this.metaSet("last_progress", String(now));
+        this.metaSet(`last_progress:${runKey}`, String(now));
       }
+      this.metaSet("last_progress", String(lastProgress));
       const state = deriveState(tick, now, lastProgress);
-      const prevState = this.metaGet("last_state") || "";
+      const prevState = this.metaGet(`last_state:${runKey}`) || "";
+      this.metaSet(`last_state:${runKey}`, state);
       this.metaSet("last_state", state);
       const cur = this.ctx.storage.sql.exec(
         "INSERT INTO ticks(ts,state,body) VALUES(?,?,?) RETURNING id", now, state, JSON.stringify(tick));
