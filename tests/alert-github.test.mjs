@@ -70,6 +70,10 @@ test("github shaping; failure with no history shows unreachable", async () => {
   assert.equal(res.rows[0].ok, false);
   assert.equal(res.rows[0].actions, "unreachable");
   assert.equal(res.reached, false);
+  const priv = await fetchGithub(["a/secret"], { fetchFn: async () => ({ ok: false, status: 404, text: async () => "Not Found" }) });
+  assert.equal(priv.rows[0].actions, "private — no public CI");
+  assert.match(priv.rows[0].reason, /private or missing/);
+  assert.match(priv.rows[0].action, /make it public or remove/);
 });
 
 test("github keep-last-good: failed refresh keeps row, marks stale", async () => {
