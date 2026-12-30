@@ -143,4 +143,6 @@ secrets `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` are missing
 (github.com/agenticweeb/muse-flight-deck > Settings > Secrets and variables >
 Actions); push CI (`ci.yml`) stays green without them. Until both exist,
 the Worker ships via Cloudflare API with `BUILD_VERSION` stamped to the
-remote main SHA, verified on `/healthz`.
+remote main SHA, verified on `/healthz`. DO code updates are `immediate`
+(wrangler config): deferred updates left the live object on old code for
+minutes after a deploy.

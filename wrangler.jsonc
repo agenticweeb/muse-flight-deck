@@ -6,7 +6,10 @@
         "class_name": "FlightRecorderDO",
         "name": "FLIGHT"
       }
-    ]
+    ],
+    "code_update_strategy": {
+      "mode": "immediate"
+    }
   },
   "main": "src/index.ts",
   "migrations": [
